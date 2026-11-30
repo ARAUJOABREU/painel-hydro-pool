@@ -149,6 +149,11 @@ begin
   end loop;
 end $$;
 
+-- ---------- Permissões das tabelas (as regras RLS abaixo filtram o que cada um pode fazer) ----------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.motoristas, public.veiculos, public.tipos_demanda, public.demandas, public.horas_extras to anon, authenticated;
+grant select, update on public.perfis to authenticated;
+
 -- ---------- Segurança (RLS) ----------
 -- Só usuários logados enxergam os dados. Leitores não alteram nada.
 -- Cadastros (motoristas, veículos, tipos) só admin altera.
