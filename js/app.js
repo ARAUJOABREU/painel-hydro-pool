@@ -42,6 +42,7 @@
   // Conexão
   // ===================================================================
   const CFG = window.PAINEL_CONFIG || {};
+  const SEM_LOGIN = CFG.EXIGIR_LOGIN === false;  // acesso aberto: qualquer pessoa com o link vê e edita
   if (!window.PAINEL_DB && (!CFG.SUPABASE_URL || !CFG.SUPABASE_KEY)) {
     $('#telaConfig').classList.remove('hidden');
     return;
@@ -86,9 +87,16 @@
     $('#main').innerHTML = '<div class="carregando"><div><div class="spin"></div>Carregando dados…</div></div>';
     const [motoristas, veiculos, tipos, demandas, horas, perfis] = await Promise.all([
       buscarTudo('motoristas', 'nome'), buscarTudo('veiculos', 'codigo'), buscarTudo('tipos_demanda', 'nome'),
-      buscarTudo('demandas', 'data'), buscarTudo('horas_extras', 'data'), buscarTudo('perfis', 'email')
+      buscarTudo('demandas', 'data'), buscarTudo('horas_extras', 'data'), SEM_LOGIN ? Promise.resolve([]) : buscarTudo('perfis', 'email')
     ]);
     Object.assign(S, { motoristas, veiculos, tipos, demandas, horas, perfis });
+    if (SEM_LOGIN) {
+      S.papel = 'admin';
+      $('#usuarioNome').textContent = 'Acesso aberto';
+      $('#usuarioPapel').textContent = 'sem login';
+      $('#sair').classList.add('hidden');
+      return;
+    }
     S.perfil = perfis.find(p => p.id === S.user.id) || null;
     S.papel = S.perfil?.papel || 'leitor';
     $('#usuarioNome').textContent = S.perfil?.nome || S.user.email;
@@ -107,7 +115,7 @@
     }
     const i = lista.findIndex(x => x.id === novo.id);
     if (i >= 0) lista[i] = { ...lista[i], ...novo }; else lista.push(novo);
-    if (k === 'perfis' && novo.id === S.user.id && novo.papel !== S.papel) { S.papel = novo.papel; S.perfil = novo; toast('Seu nível de acesso foi alterado para ' + novo.papel + '.'); }
+    if (k === 'perfis' && !SEM_LOGIN && novo.id === S.user.id && novo.papel !== S.papel) { S.papel = novo.papel; S.perfil = novo; toast('Seu nível de acesso foi alterado para ' + novo.papel + '.'); }
     return true;
   }
   function conectarTempoReal() {
@@ -554,12 +562,12 @@
           ${S.veiculos.map(v => `<tr><td><b>${esc(v.codigo)}</b></td><td>${esc(v.categoria)}</td><td>${esc([v.placa, v.modelo].filter(Boolean).join(' · '))}</td><td>${num(uso('veiculo_id', v.id))}</td><td>${v.ativo ? 'Ativo' : 'Inativo'}</td>
             ${adm ? `<td><button class="btn claro mini" data-vei="${v.id}">✎</button></td>` : ''}</tr>`).join('')}</tbody></table></div></div>
       </div>
-      <div class="painel"><h3>Usuários com acesso</h3>
+      ${SEM_LOGIN ? '' : `<div class="painel"><h3>Usuários com acesso</h3>
         <div class="aviso">Para dar acesso a alguém: no Supabase, abra <b>Authentication → Users → Add user</b> e cadastre e-mail e senha. A pessoa entra como <b>Editor</b>; aqui você pode mudar o nível.</div>
         <div class="tabela"><table><thead><tr><th>E-mail</th><th>Nome</th><th>Nível</th></tr></thead><tbody>
         ${S.perfis.map(p => `<tr><td>${esc(p.email)}</td><td>${esc(p.nome || '')}</td><td>${adm && p.id !== S.user.id
           ? `<select data-papel="${p.id}">${['admin', 'editor', 'leitor'].map(r => `<option value="${r}" ${r === p.papel ? 'selected' : ''}>${{ admin: 'Administrador', editor: 'Editor', leitor: 'Somente leitura' }[r]}</option>`).join('')}</select>`
-          : esc({ admin: 'Administrador', editor: 'Editor', leitor: 'Somente leitura' }[p.papel])}</td></tr>`).join('')}</tbody></table></div></div>`;
+          : esc({ admin: 'Administrador', editor: 'Editor', leitor: 'Somente leitura' }[p.papel])}</td></tr>`).join('')}</tbody></table></div></div>`}`;
   };
   VIEWS.cadastros.ligar = () => {
     $('#novoTipo')?.addEventListener('click', () => formTipo());
@@ -1049,6 +1057,7 @@
   $$('#nav a').forEach(a => a.addEventListener('click', () => ir(a.dataset.view)));
   window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (S.user && v !== S.view && VIEWS[v]) ir(v); });
 
-  sb.auth.getSession().then(({ data }) => data.session ? entrarNoApp(data.session) : mostrarLogin());
-  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') mostrarLogin(); });
+  if (SEM_LOGIN) entrarNoApp({ user: { id: 'publico', email: '' } });
+  else sb.auth.getSession().then(({ data }) => data.session ? entrarNoApp(data.session) : mostrarLogin());
+  if (!SEM_LOGIN) sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') mostrarLogin(); });
 })();

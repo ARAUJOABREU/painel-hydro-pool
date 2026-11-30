@@ -16,6 +16,11 @@ Painel web da Central de Transportes MPSA. Os dados ficam no **Supabase**, e o s
 
 ## Acesso
 
+> **Hoje o painel está em modo aberto (sem login):** qualquer pessoa com o link vê e edita os dados.
+> Para voltar a exigir login, mude `EXIGIR_LOGIN` para `true` em `js/config.js` e apague as regras `publico_total` no Supabase (veja o fim de `supabase/schema.sql`).
+
+Com login ativado:
+
 - Quem não está logado não vê nada: o login usa e-mail e senha (Supabase Auth).
 - **Administrador** pode tudo. **Editor** cria e edita demandas e horas extras. **Somente leitura** só visualiza.
 - Para dar acesso a uma pessoa: no Supabase, abra **Authentication → Users → Add user** e informe e-mail e senha (marque *Auto Confirm User*). O primeiro usuário criado vira administrador. Os seguintes entram como editores, e o nível pode ser mudado em **Cadastros → Usuários**.

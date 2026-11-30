@@ -208,3 +208,15 @@ on conflict (nome) do nothing;
 revoke execute on function public.novo_usuario() from public, anon, authenticated;
 revoke execute on function public.meu_papel() from public, anon;
 grant execute on function public.meu_papel() to authenticated;
+
+-- ---------- Acesso aberto (sem login) ----------
+-- Ativo enquanto js/config.js tiver EXIGIR_LOGIN: false.
+-- Para voltar a exigir login, apague estas regras: drop policy publico_total on public.<tabela>;
+do $$
+declare t text;
+begin
+  foreach t in array array['motoristas','veiculos','tipos_demanda','demandas','horas_extras'] loop
+    execute format('drop policy if exists publico_total on public.%I', t);
+    execute format('create policy publico_total on public.%I for all to anon using (true) with check (true)', t);
+  end loop;
+end $$;
