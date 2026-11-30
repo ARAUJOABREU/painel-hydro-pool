@@ -203,3 +203,8 @@ insert into public.tipos_demanda (nome, cor) values
   ('Apoio RH / Treinamento', '#2F7D67'),
   ('Outros', '#8C8279')
 on conflict (nome) do nothing;
+
+-- ---------- Restrições de execução das funções internas ----------
+revoke execute on function public.novo_usuario() from public, anon, authenticated;
+revoke execute on function public.meu_papel() from public, anon;
+grant execute on function public.meu_papel() to authenticated;
