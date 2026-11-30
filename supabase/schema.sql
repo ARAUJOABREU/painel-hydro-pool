@@ -1,0 +1,205 @@
+-- =====================================================================
+-- Painel HYDRO POOL — esquema do banco (Supabase / PostgreSQL)
+-- Rode este arquivo uma vez no SQL Editor do Supabase.
+-- =====================================================================
+
+create extension if not exists "pgcrypto";
+
+-- ---------- Função utilitária: updated_at automático ----------
+create or replace function public.set_updated()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  return new;
+end $$;
+
+-- ---------- Perfis de acesso ----------
+-- Todo usuário criado no Supabase Auth ganha um perfil.
+-- papel: 'admin' (tudo), 'editor' (cria/edita demandas), 'leitor' (só visualiza)
+create table if not exists public.perfis (
+  id uuid primary key references auth.users(id) on delete cascade,
+  nome text,
+  email text,
+  papel text not null default 'editor' check (papel in ('admin','editor','leitor')),
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.novo_usuario()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.perfis (id, email, nome, papel)
+  values (new.id, new.email, split_part(new.email,'@',1),
+          case when (select count(*) from public.perfis) = 0 then 'admin' else 'editor' end)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.novo_usuario();
+
+-- usuários que já existiam antes deste script (o mais antigo vira admin)
+insert into public.perfis (id, email, nome, papel)
+select u.id, u.email, split_part(u.email,'@',1),
+       case when row_number() over (order by u.created_at) = 1
+             and not exists (select 1 from public.perfis where papel='admin') then 'admin' else 'editor' end
+from auth.users u
+on conflict (id) do nothing;
+
+create or replace function public.meu_papel()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select papel from public.perfis where id = auth.uid()), 'leitor');
+$$;
+
+-- ---------- Cadastros ----------
+create table if not exists public.motoristas (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null unique,
+  funcao text default 'Motorista II',
+  matricula text,
+  admissao date,
+  escolaridade text,
+  area_atuacao text,            -- Interno / Externo / Interno e Externo
+  cnh text,
+  primeira_habilitacao date,
+  liberacao_dirigir text,
+  inicio_pool text,             -- texto livre: "Ambientação", "1 ano e 3 meses"...
+  treinamentos text,
+  foto text,                    -- foto reduzida (data URL JPEG ~30 KB)
+  ativo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+
+create table if not exists public.veiculos (
+  id uuid primary key default gen_random_uuid(),
+  codigo text not null unique,  -- ex.: POOL 001, RESERVA 002
+  categoria text not null default 'POOL' check (categoria in ('POOL','Reserva','Táxi','Outro')),
+  placa text,
+  modelo text,
+  ativo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+
+create table if not exists public.tipos_demanda (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null unique,
+  cor text not null default '#43807A',
+  descricao text,
+  ativo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+
+-- ---------- Demandas (POOL interno, extras e táxi em uma única tabela) ----------
+create table if not exists public.demandas (
+  id uuid primary key default gen_random_uuid(),
+  data date not null,
+  hora time,                    -- horário de saída
+  hora_fim time,                -- horário de chegada
+  canal text not null default 'POOL Interno'
+        check (canal in ('POOL Interno','Extra POOL','Táxi Externo')),
+  tipo_id uuid references public.tipos_demanda(id) on delete set null,
+  gerencia text,                -- gerência solicitante (GEADM, GAINF...)
+  area text,                    -- área atendida
+  solicitante text,             -- solicitante / passageiro / nome do cliente
+  vinculo text check (vinculo in ('Hydro','Terceiro')),
+  origem text,
+  destino text,
+  rota text,
+  veiculo_id uuid references public.veiculos(id) on delete set null,
+  motorista_id uuid references public.motoristas(id) on delete set null,
+  status text not null default 'Pendente'
+        check (status in ('Pendente','Em tratamento','Aprovado','Rejeitado','Em andamento','Concluído','Cancelado')),
+  prioridade text not null default 'Normal' check (prioridade in ('Baixa','Normal','Alta','Urgente')),
+  observacao text,
+  created_at timestamptz not null default now(),
+  created_by uuid default auth.uid(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+create index if not exists demandas_data_idx on public.demandas (data desc);
+create index if not exists demandas_canal_idx on public.demandas (canal);
+create index if not exists demandas_motorista_idx on public.demandas (motorista_id);
+
+create table if not exists public.horas_extras (
+  id uuid primary key default gen_random_uuid(),
+  motorista_id uuid not null references public.motoristas(id) on delete cascade,
+  data date not null,
+  horas numeric(5,2) not null check (horas >= 0 and horas <= 24),
+  motivo text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+create index if not exists he_data_idx on public.horas_extras (data desc);
+
+-- triggers updated_at
+do $$
+declare t text;
+begin
+  foreach t in array array['motoristas','veiculos','tipos_demanda','demandas','horas_extras'] loop
+    execute format('drop trigger if exists trg_upd on public.%I', t);
+    execute format('create trigger trg_upd before update on public.%I for each row execute function public.set_updated()', t);
+  end loop;
+end $$;
+
+-- ---------- Segurança (RLS) ----------
+-- Só usuários logados enxergam os dados. Leitores não alteram nada.
+-- Cadastros (motoristas, veículos, tipos) só admin altera.
+do $$
+declare t text;
+begin
+  foreach t in array array['motoristas','veiculos','tipos_demanda','demandas','horas_extras','perfis'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists ler on public.%I', t);
+    execute format('create policy ler on public.%I for select to authenticated using (true)', t);
+  end loop;
+
+  foreach t in array array['demandas','horas_extras'] loop
+    execute format('drop policy if exists gravar on public.%I', t);
+    execute format($p$create policy gravar on public.%I for all to authenticated
+                    using (public.meu_papel() in ('admin','editor'))
+                    with check (public.meu_papel() in ('admin','editor'))$p$, t);
+  end loop;
+
+  foreach t in array array['motoristas','veiculos','tipos_demanda'] loop
+    execute format('drop policy if exists gravar on public.%I', t);
+    execute format($p$create policy gravar on public.%I for all to authenticated
+                    using (public.meu_papel() = 'admin')
+                    with check (public.meu_papel() = 'admin')$p$, t);
+  end loop;
+end $$;
+
+drop policy if exists admin_perfis on public.perfis;
+create policy admin_perfis on public.perfis for update to authenticated
+  using (public.meu_papel() = 'admin') with check (public.meu_papel() = 'admin');
+
+-- ---------- Tempo real ----------
+do $$
+declare t text;
+begin
+  foreach t in array array['motoristas','veiculos','tipos_demanda','demandas','horas_extras','perfis'] loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then null;
+    end;
+  end loop;
+end $$;
+
+-- ---------- Tipos de demanda padrão ----------
+insert into public.tipos_demanda (nome, cor) values
+  ('Trabalho', '#43807A'),
+  ('Transporte de Materiais', '#B95946'),
+  ('TFD', '#4A3041'),
+  ('Lavagem do Veículo', '#5B8DB8'),
+  ('Veículo para Manutenção', '#C99A2E'),
+  ('Desligamento', '#7A6A8E'),
+  ('Apoio RH / Treinamento', '#2F7D67'),
+  ('Outros', '#8C8279')
+on conflict (nome) do nothing;
