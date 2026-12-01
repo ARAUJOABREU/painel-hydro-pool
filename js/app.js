@@ -299,6 +299,7 @@
           <button class="btn claro" id="exportar">⬇ Exportar Excel</button>
         </div></div>
       ${barraFiltros()}
+      ${cardsCanais()}
       ${ed && S.sel.size ? barraLote() : ''}
       <div class="tabela"><table>
         <thead><tr>${ed ? `<th class="sel"><input type="checkbox" id="marcarPagina" ${todosMarcados ? 'checked' : ''} title="Selecionar página"></th>` : ''}
@@ -308,6 +309,18 @@
       <div class="pag"><span>${num(L.length)} demandas no filtro${S.sel.size ? ` · <b>${S.sel.size} selecionadas</b>` : ''}${ed && L.length > P.length && S.sel.size < L.length ? ` · <a href="#" id="marcarTodas">selecionar todas as ${num(L.length)}</a>` : ''}</span>
         <span class="acoes"><button class="btn claro mini" id="pgAnt" ${S.page === 0 ? 'disabled' : ''}>‹ Anterior</button> página ${S.page + 1} de ${paginas} <button class="btn claro mini" id="pgProx" ${S.page >= paginas - 1 ? 'disabled' : ''}>Próxima ›</button></span></div>`;
   };
+  // Totais por processo: respeitam todos os filtros (mês, tipo, status…) menos o próprio canal
+  function cardsCanais() {
+    const base = filtrar(S.demandas, { ...S.f, canal: '' });
+    const per = S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes);
+    const pct = n => base.length ? num(n / base.length * 100) + '% do total' : '—';
+    const item = (canal, titulo, n, cls) => `<div class="card ${cls} card-canal ${S.f.canal === canal ? 'ativo' : ''}" data-canal="${esc(canal)}" title="Clique para filtrar">
+      <small>${titulo}</small><b>${num(n)}</b><em>${canal ? pct(n) : per}</em></div>`;
+    return `<div class="cards">
+      ${item('', 'Total dos três processos', base.length, 'c3')}
+      ${CANAIS.map((c, i) => item(c, c, base.filter(d => d.canal === c).length, ['', 'c2', 'c4'][i])).join('')}
+    </div>`;
+  }
   function linhaDemanda(d, ed) {
     const t = tipoDe(d.tipo_id);
     const traj = d.rota || [d.origem, d.destino].filter(Boolean).join(' → ');
@@ -339,6 +352,7 @@
   }
   VIEWS.demandas.ligar = () => {
     ligarFiltros();
+    $$('.card-canal').forEach(c => c.addEventListener('click', () => { S.f.canal = c.dataset.canal; S.page = 0; render(true); }));
     $('#novaDemanda')?.addEventListener('click', () => formDemanda());
     $('#importar')?.addEventListener('click', abrirImportacao);
     $('#exportar').addEventListener('click', () => exportarDemandas(S._filtradas));

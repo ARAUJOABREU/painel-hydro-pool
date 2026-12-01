@@ -62,6 +62,9 @@ h1{font-size:24px;margin:0;border-left:7px solid var(--verde);padding-left:12px;
 .card small{display:block;color:var(--suave);font-weight:700;font-size:12px}
 .card b{display:block;font-size:26px;margin:4px 0 2px;color:var(--roxo)}
 .card em{font-size:11px;color:var(--verde2);font-style:normal}
+.card-canal{cursor:pointer;transition:transform .1s,box-shadow .1s}
+.card-canal:hover{transform:translateY(-2px);box-shadow:0 8px 20px #4A304120}
+.card-canal.ativo{outline:3px solid var(--verde2);outline-offset:-1px;background:#f3faf7}
 .card.c2{border-top-color:var(--areia)}.card.c3{border-top-color:var(--roxo)}.card.c4{border-top-color:var(--tijolo)}.card.c5{border-top-color:var(--alerta)}
 
 .grid{display:grid;gap:14px;margin-bottom:14px}
