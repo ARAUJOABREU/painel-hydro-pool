@@ -63,7 +63,7 @@
     user: null, perfil: null, papel: 'leitor',
     motoristas: [], veiculos: [], tipos: [], demandas: [], horas: [], perfis: [], folhas: [],
     view: 'geral',
-    f: { mes: 'todos', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' },
+    f: { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' },
     sort: { col: 'data', dir: -1 }, page: 0, porPagina: 50, sel: new Set(),
     dist: { data: hojeISO(), canal: '', atrasadas: true },
     he: { mes: 'todos', motorista: '' },
@@ -159,7 +159,8 @@
   function filtrar(lista = S.demandas, f = S.f) {
     const b = semAcento(f.busca);
     return lista.filter(d => {
-      if (f.mes !== 'todos' && mesDe(d.data) !== f.mes) return false;
+      if (f.dia && d.data !== f.dia) return false;
+      if (!f.dia && f.mes !== 'todos' && mesDe(d.data) !== f.mes) return false;
       if (f.canal && d.canal !== f.canal) return false;
       if (f.tipo && (f.tipo === '__sem' ? d.tipo_id : d.tipo_id !== f.tipo)) return false;
       if (f.status && (f.status === '__abertos' ? !ABERTOS.includes(d.status) : d.status !== f.status)) return false;
@@ -182,6 +183,7 @@
     const ger = [...new Set(S.demandas.map(d => d.gerencia || d.area).filter(Boolean))].sort();
     return `<div class="filtros" id="filtros">
       <label>Mês<select data-f="mes"><option value="todos">Todos os meses</option>${meses.map(m => `<option value="${m}" ${m === f.mes ? 'selected' : ''}>${fmtMes(m)}</option>`).join('')}</select></label>
+      <label>Dia<span class="dia-f"><input type="date" data-f="dia" value="${esc(f.dia || '')}" title="Filtrar um dia específico"><button type="button" class="btn claro mini" data-dia="hoje">Hoje</button><button type="button" class="btn claro mini" data-dia="ontem">Ontem</button>${f.dia ? '<button type="button" class="btn claro mini" data-dia="" title="Limpar dia">✕</button>' : ''}</span></label>
       <label>Canal<select data-f="canal">${opcoes(CANAIS.map(c => [c, c]), f.canal)}</select></label>
       <label>Tipo<select data-f="tipo">${opcoes([['__sem', '— Não classificado —'], ...S.tipos.map(t => [t.id, t.nome])], f.tipo)}</select></label>
       <label>Status<select data-f="status">${opcoes([['__abertos', '— Em aberto —'], ...STATUS.map(s => [s, s])], f.status)}</select></label>
@@ -200,7 +202,12 @@
         t = setTimeout(() => { S.f[el.dataset.f] = el.value; S.page = 0; render(true); }, el.tagName === 'INPUT' ? 300 : 0);
       });
     });
-    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' }; S.page = 0; render(); });
+    $$('#filtros [data-dia]').forEach(b => b.addEventListener('click', () => {
+      const d = new Date(); if (b.dataset.dia === 'ontem') d.setDate(d.getDate() - 1);
+      S.f.dia = b.dataset.dia ? new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) : '';
+      S.page = 0; render(true);
+    }));
+    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' }; S.page = 0; render(); });
   }
 
   // ===================================================================
@@ -247,14 +254,14 @@
     const decididos = ok + rej;
     const semMot = abertos.filter(d => !d.motorista_id).length;
     const semTipo = L.filter(d => !d.tipo_id).length;
-    const H = S.horas.filter(h => S.f.mes === 'todos' || mesDe(h.data) === S.f.mes);
+    const H = S.horas.filter(h => S.f.dia ? h.data === S.f.dia : (S.f.mes === 'todos' || mesDe(h.data) === S.f.mes));
     const totH = H.reduce((s, h) => s + Number(h.horas || 0), 0);
     const corTipo = id => tipoDe(id)?.cor || '#bbb';
     return `
       <div class="topo"><div><h1>Visão Geral</h1><p class="sub">Indicadores consolidados de todas as demandas · atualizado em tempo real</p></div></div>
       ${barraFiltros()}
       <div class="cards">
-        <div class="card"><small>Demandas</small><b>${num(L.length)}</b><em>${S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes)}</em></div>
+        <div class="card"><small>Demandas</small><b>${num(L.length)}</b><em>${S.f.dia ? fmtData(S.f.dia) : S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes)}</em></div>
         <div class="card c5"><small>Em aberto</small><b>${num(abertos.length)}</b><em>${num(semMot)} sem motorista</em></div>
         <div class="card c3"><small>Atendidas (aprovadas / concluídas)</small><b>${num(ok)}</b><em>${decididos ? num(ok / decididos * 100) + '% de aprovação' : '—'}</em></div>
         <div class="card c4"><small>Rejeitadas / canceladas</small><b>${num(rej)}</b><em>${decididos ? num(rej / decididos * 100) + '% das decididas' : '—'}</em></div>
@@ -325,7 +332,7 @@
   // Totais por processo: respeitam todos os filtros (mês, tipo, status…) menos o próprio canal
   function cardsCanais() {
     const base = filtrar(S.demandas, { ...S.f, canal: '' });
-    const per = S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes);
+    const per = S.f.dia ? fmtData(S.f.dia) : S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes);
     const item = (canal, n, cls) => `<div class="card ${cls} card-canal ${S.f.canal === canal ? 'ativo' : ''}" data-canal="${esc(canal)}" title="Clique para filtrar (clique de novo para mostrar todos)">
       <small>${canal}</small><b>${num(n)}</b><em>${per}${base.length ? ' · ' + num(n / base.length * 100) + '%' : ''}</em></div>`;
     return `<div class="cards">${CANAIS.map((c, i) => item(c, base.filter(d => d.canal === c).length, ['', 'c2', 'c4'][i])).join('')}</div>`;

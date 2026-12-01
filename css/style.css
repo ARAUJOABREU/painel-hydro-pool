@@ -238,3 +238,6 @@ small.na{color:#bbb}
 select.inl[data-campo=motorista_id]{max-width:135px}
 select.inl[data-campo=veiculo_id]{max-width:100px}
 .seg-b{padding:5px 7px}
+
+.dia-f{display:flex;gap:4px;align-items:center}
+.filtros .dia-f input{min-width:140px}
