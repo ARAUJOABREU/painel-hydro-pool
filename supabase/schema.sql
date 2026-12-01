@@ -269,3 +269,7 @@ create policy folhas_anon_enviar on storage.objects for insert to anon, authenti
 drop policy if exists folhas_anon_apagar on storage.objects;
 create policy folhas_anon_apagar on storage.objects for delete to anon, authenticated using (bucket_id = 'folhas');
 -- (adicionar "folhas" à publicação supabase_realtime)
+
+-- ---------- Id da planilha de origem (evita duplicar ao reimportar) ----------
+alter table public.demandas add column if not exists id_origem text;
+create index if not exists demandas_id_origem_idx on public.demandas (id_origem);

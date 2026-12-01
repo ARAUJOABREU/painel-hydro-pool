@@ -1087,17 +1087,18 @@
     origem: ['origem', 'rota origem', 'local de origem', 'saida de', 'de'],
     destino: ['destino', 'rota destino', 'local de destino', 'para', 'chegada em'],
     hora_fim: ['pool chegou', 'horario que o pool chegou', 'horario chegada', 'hora chegada', 'hora de chegada', 'horario de chegada', 'chegada', 'hora fim', 'termino'],
-    hora: ['passageiro solicitou', 'horario que o passageiro solicitou', 'horario saida', 'hora saida', 'hora de saida', 'horario de saida', 'horario solicitado', 'hora', 'horario', 'saida'],
+    hora: ['horario de inicio', 'hora de inicio', 'passageiro solicitou', 'horario que o passageiro solicitou', 'horario saida', 'hora saida', 'hora de saida', 'horario de saida', 'horario solicitado', 'hora', 'horario', 'saida'],
     canal: ['canal', 'classificacao', 'processo', 'modalidade'],
     tipo: ['tipo de demanda', 'tipo de atendimento', 'tipo demanda', 'tipo', 'categoria'],
     gerencia: ['gerencia solicitante', 'gerencia'],
     area: ['gerencia/area', 'gerencia / area', 'area atendida', 'area', 'setor'],
     solicitante: ['nome do cliente', 'cliente', 'passageiro', 'solicitante', 'usuario', 'requisitante'],
     hydro: ['hydro'], terceiro: ['terceiro', 'terceiros'],
-    rota: ['rota', 'trajeto', 'percurso'],
+    rota: ['translado', 'rota', 'trajeto', 'percurso'],
+    id_origem: ['id', 'codigo da solicitacao', 'n da solicitacao', 'numero da solicitacao'],
     veiculo: ['carro', 'veiculo', 'viatura', 'placa', 'frota'],
     motorista: ['motorista', 'condutor'],
-    status: ['status', 'situacao', 'aprovacao'],
+    status: ['status', 'sts', 'situacao', 'aprovacao', 'status da aprovacao'],
     prioridade: ['prioridade'],
     observacao: ['observacao da leitura', 'observacoes da leitura', 'observacao', 'observacoes', 'obs', 'motivo', 'descricao', 'justificativa'],
   };
@@ -1108,14 +1109,14 @@
       for (const [campo, sins] of Object.entries(SINONIMOS)) {
         if (idx[campo] != null) continue;
         for (const sn of sins) {
-          const i = cab.findIndex((c, j) => !usados.has(j) && c && (modo === 'exato' ? c === sn : sn.length >= 4 && c.includes(sn)));
+          const i = cab.findIndex((c, j) => !usados.has(j) && c && (modo === 'exato' ? c.replace(/\s*:\s*$/, '') === sn : sn.length >= 6 && c.replace(/:$/, '').includes(sn)));
           if (i >= 0) { idx[campo] = i; usados.add(i); break; }
         }
       }
     }
     return idx;
   }
-  const ROTULO = { data: 'Data', hora: 'Hora solicitou', hora_fim: 'Hora POOL chegou', hydro: 'Hydro', terceiro: 'Terceiro', canal: 'Canal', tipo: 'Tipo', gerencia: 'Gerência', area: 'Área', solicitante: 'Solicitante', origem: 'Origem', destino: 'Destino', rota: 'Rota', veiculo: 'Veículo', motorista: 'Motorista', status: 'Status', prioridade: 'Prioridade', observacao: 'Observação' };
+  const ROTULO = { id_origem: 'Id', data: 'Data', hora: 'Hora solicitou', hora_fim: 'Hora POOL chegou', hydro: 'Hydro', terceiro: 'Terceiro', canal: 'Canal', tipo: 'Tipo', gerencia: 'Gerência', area: 'Área', solicitante: 'Solicitante', origem: 'Origem', destino: 'Destino', rota: 'Rota', veiculo: 'Veículo', motorista: 'Motorista', status: 'Status', prioridade: 'Prioridade', observacao: 'Observação' };
 
   function normVeic(v) {
     const s = String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
@@ -1158,7 +1159,7 @@
   }
   function casarStatus(v, padrao) {
     const k = semAcento(v); if (!k) return padrao;
-    if (/aprov/.test(k)) return 'Aprovado'; if (/rejeit|recus|reprov|negad/.test(k)) return 'Rejeitado';
+    if (/aprov|approv/.test(k)) return 'Aprovado'; if (/rejeit|recus|reprov|negad|reject|declin/.test(k)) return 'Rejeitado';
     if (/tratament/.test(k)) return 'Em tratamento'; if (/andament|execu/.test(k)) return 'Em andamento';
     if (/conclu|realiz|finaliz|atendid/.test(k)) return 'Concluído'; if (/cancel/.test(k)) return 'Cancelado';
     if (/pend|aguard|sem status/.test(k)) return 'Pendente'; return padrao;
@@ -1166,17 +1167,31 @@
   function casarCanal(v, padrao) {
     const k = semAcento(v); if (/taxi/.test(k)) return 'Táxi Externo'; if (/extra/.test(k)) return 'Extra POOL'; if (/pool|interno/.test(k)) return 'POOL Interno'; return padrao;
   }
+  // Regra Extra POOL × Táxi Externo (planilha única de solicitações):
+  //  1) Desligamento, lavagem do veículo, veículo para manutenção → Extra POOL
+  //  2) Translado só entre Paragominas e MPSA (qualquer tipo, inclusive TFD) → Extra POOL
+  //  3) Todo o resto (Trabalho, TFD, Material para Belém, Barcarena, Tomé-Açu…) → Táxi Externo
+  function pontasRota(rota) {
+    return new Set(String(rota || '').split(/\s+x\s+|\s*[→>]\s*|\s+-\s+/i).map(x => semAcento(x).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean));
+  }
+  function classificarExtraTaxi(tipoTxt, rota) {
+    const t = semAcento(tipoTxt);
+    if (/deslig|lavag|manuten/.test(t)) return 'Extra POOL';
+    const p = pontasRota(rota);
+    if (p.size && [...p].every(x => x === 'paragominas' || x === 'mpsa')) return 'Extra POOL';
+    return 'Táxi Externo';
+  }
   const chaveDup = d => [d.data, (d.hora || '').slice(0, 5), d.canal, semAcento(d.solicitante), semAcento(d.origem), semAcento(d.destino), semAcento(d.rota), semAcento(d.gerencia), semAcento(d.area), d.motorista_id || '', d.veiculo_id || '', d.tipo_id || ''].join('|');
 
   function abrirImportacao() {
     let preparado = null;
     const md = modal('Importar planilha', `
-      <div class="aviso">Aceita <b>Excel (.xlsx/.xls)</b>, <b>CSV</b> ou o <b>PDF/foto da folha "Controle de Viagem Serviço POOL"</b> (o painel lê a folha e abre a conferência). A primeira linha com a coluna <b>Data</b> é usada como cabeçalho.
+      <div class="aviso">Aceita <b>Excel (.xlsx/.xls)</b>, <b>CSV</b> ou o <b>PDF/foto da folha "Controle de Viagem Serviço POOL"</b> (o painel lê a folha e abre a conferência). O cabeçalho é encontrado sozinho. A planilha de solicitações (Extra POOL + Táxi juntos) é separada automaticamente pela regra: desligamento/lavagem/manutenção ou translado Paragominas ↔ MPSA = <b>Extra POOL</b>; o resto = <b>Táxi Externo</b>.
         Colunas reconhecidas: ${Object.values(ROTULO).join(', ')}. Motoristas, veículos, tipos e status são ajustados automaticamente para os cadastros.</div>
       <div class="form">
         <label class="full">Arquivo<input type="file" id="impArq" accept=".xlsx,.xls,.csv,.txt,.pdf,.jpg,.jpeg,.png,.webp"></label>
-        <label>Canal padrão (se a planilha não tiver)${sel('impCanal', CANAIS.map(c => [c, c]), 'POOL Interno')}</label>
-        <label>Status padrão${sel('impStatus', STATUS.map(s => [s, s]), 'Concluído')}</label>
+        <label>Processo (canal)${sel('impCanal', [['auto', 'Detectar automaticamente'], ['regra', 'Separar Extra POOL × Táxi Externo (regra)'], ...CANAIS.map(c => [c, 'Tudo como ' + c])], 'auto')}</label>
+        <label>Status quando a planilha não tiver${sel('impStatus', STATUS.map(s => [s, s]), 'Concluído')}</label>
         <label style="flex-direction:row;align-items:center;gap:8px" class="full"><input type="checkbox" id="impDup" checked> Ignorar linhas que já existem no painel (evita duplicar ao reimportar)</label>
       </div><div id="impRes"></div>`, {
       largura: 900,
@@ -1201,7 +1216,7 @@
     $('[data-salvar]', md).textContent = 'Importar';
     const reprocessar = () => { if (md._linhas) preparar(md._linhas); };
     $('[name=impCanal]', md).addEventListener('change', reprocessar);
-    $('[name=impStatus]', md).addEventListener('change', reprocessar);
+    $('[name=impStatus]', md).addEventListener('change', () => { md._statusMudou = true; reprocessar(); });
     $('#impDup', md).addEventListener('change', reprocessar);
     $('#impArq', md).addEventListener('change', async e => {
       const f = e.target.files[0]; if (!f) return;
@@ -1225,19 +1240,45 @@
     });
     function preparar(rows) {
       const res = $('#impRes', md);
-      const hi = rows.findIndex(r => r.some(c => semAcento(c) === 'data'));
-      if (hi < 0) { preparado = null; res.innerHTML = '<div class="aviso erro">Não encontrei uma linha de cabeçalho com a coluna <b>Data</b>.</div>'; return; }
+      // cabeçalho = primeira linha (entre as 30 primeiras) com mais colunas reconhecidas
+      let hi = -1, melhor = 0;
+      rows.slice(0, 30).forEach((r, i) => { const n = Object.keys(mapearCabecalho(r.map(c => semAcento(c)))).length; if (n > melhor) { melhor = n; hi = i; } });
+      if (hi < 0 || melhor < 2) { preparado = null; res.innerHTML = '<div class="aviso erro">Não encontrei a linha de cabeçalho da planilha.</div>'; return; }
       const cab = rows[hi].map(c => semAcento(c));
       const idx = mapearCabecalho(cab);
-      const canalP = $('[name=impCanal]', md).value, statusP = $('[name=impStatus]', md).value;
+      const corpo = rows.slice(hi + 1).filter(r => r.some(c => String(c).trim()));
+      if (idx.data == null) {
+        // sem coluna "Data": usa a coluna com mais datas (exceto data de aprovação)
+        const usados = new Set(Object.values(idx));
+        let best = -1, bestN = 0;
+        cab.forEach((c, j) => {
+          if (usados.has(j) || /aprova/.test(c)) return;
+          const n = corpo.slice(0, 40).filter(r => lerData(r[j])).length;
+          if (n > bestN) { bestN = n; best = j; }
+        });
+        if (best >= 0) idx.data = best;
+      }
+      // datas em texto no formato americano (mês/dia/ano)?
+      const textos = idx.data != null ? corpo.map(r => r[idx.data]).filter(v => typeof v === 'string') : [];
+      const eua = textos.some(v => { const m = v.match(/^(\d{1,2})\/(\d{1,2})\//); return m && +m[2] > 12 && +m[1] <= 12; });
+      const lerDataPlan = v => { if (eua && typeof v === 'string') { const m = v.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return lerData(`${m[2]}/${m[1]}/${m[3]}`); } return lerData(v); };
+      let canalP = $('[name=impCanal]', md).value; const statusP = $('[name=impStatus]', md).value;
+      let modoAuto = '';
+      if (canalP === 'auto') {
+        if (idx.canal != null) modoAuto = 'coluna "canal" da planilha';
+        else if ((idx.rota != null || idx.tipo != null) && idx.motorista == null && idx.veiculo == null) { canalP = 'regra'; modoAuto = 'regra Extra POOL × Táxi Externo'; }
+        else { canalP = 'POOL Interno'; modoAuto = 'planilha do POOL Interno'; }
+      }
+      // solicitações sem status na planilha ficam Pendente (a menos que você escolha outro status)
+      const statusVazio = canalP === 'regra' && !md._statusMudou ? 'Pendente' : statusP;
       const existentes = new Set(S.demandas.map(chaveDup));
+      const idsExistentes = new Set(S.demandas.map(d => d.id_origem).filter(Boolean));
       const ano = new Date().getFullYear();
       const avisos = { semData: 0, anoEstranho: 0, motorista: new Map(), veiculo: new Map() };
       const todas = [];
-      rows.slice(hi + 1).forEach(r => {
+      corpo.forEach(r => {
         const g = c => idx[c] != null ? r[idx[c]] : '';
-        if (!r.some(c => String(c).trim())) return;
-        const data = lerData(g('data'));
+        const data = lerDataPlan(g('data'));
         if (!data) { avisos.semData++; return; }
         if (+data.slice(0, 4) < ano - 1 || +data.slice(0, 4) > ano + 1) avisos.anoEstranho++;
         const obs = [String(g('observacao') || '').trim()];
@@ -1250,21 +1291,29 @@
         const d = {
           data, hora: lerHora(g('hora')), hora_fim: lerHora(g('hora_fim')),
           vinculo: String(g('hydro') || '').trim() ? 'Hydro' : String(g('terceiro') || '').trim() ? 'Terceiro' : null,
-          canal: casarCanal(g('canal'), canalP), tipo_id: idx.tipo != null ? casarTipo(g('tipo')) : null,
+          canal: canalP === 'regra' ? (idx.canal != null && String(g('canal')).trim() ? casarCanal(g('canal'), classificarExtraTaxi(g('tipo'), g('rota'))) : classificarExtraTaxi(g('tipo'), g('rota'))) : casarCanal(g('canal'), canalP),
+          id_origem: tx(g('id_origem')) ? String(g('id_origem')).trim() : null,
+          tipo_id: idx.tipo != null ? casarTipo(g('tipo')) : null,
           gerencia: up(g('gerencia')), area: up(g('area')), solicitante: tx(g('solicitante')), origem: tx(g('origem')), destino: tx(g('destino')), rota: tx(g('rota')),
-          motorista_id: mot.id, veiculo_id: vei, status: casarStatus(g('status'), statusP),
+          motorista_id: mot.id, veiculo_id: vei, status: casarStatus(g('status'), statusVazio),
           prioridade: PRIORIDADES.find(p => semAcento(p) === semAcento(g('prioridade'))) || 'Normal',
           observacao: obs.filter(Boolean).join(' · ') || null
         };
         todas.push(d);
       });
-      const novas = todas.filter(d => !existentes.has(chaveDup(d)));
+      const vistos = new Set();
+      const novas = todas.filter(d => {
+        if (d.id_origem) { if (idsExistentes.has(d.id_origem) || vistos.has(d.id_origem)) return false; vistos.add(d.id_origem); return true; }
+        return !existentes.has(chaveDup(d));
+      });
+      const porCanal = CANAIS.map(c => [c, (($('#impDup', md).checked ? novas : todas)).filter(d => d.canal === c).length]).filter(x => x[1]);
       preparado = { todas, novas };
       const usar = $('#impDup', md).checked ? novas : todas;
       const lst = m => [...m.entries()].map(([k, v]) => `${esc(k)} (${v})`).join(', ');
       res.innerHTML = `
         <div class="aviso ${usar.length ? 'ok' : ''}" style="margin-top:12px"><b>${todas.length}</b> linhas válidas · <b>${novas.length}</b> novas · <b>${todas.length - novas.length}</b> já existentes · serão importadas <b>${usar.length}</b>.
-          <br>Colunas reconhecidas: ${Object.keys(idx).map(k => ROTULO[k]).join(', ') || 'nenhuma'}.</div>
+          <br>Separação: ${porCanal.map(([c, n]) => `<b>${n}</b> ${c}`).join(' · ') || '—'}${modoAuto ? ` <small>(${modoAuto})</small>` : ''}
+          <br>Colunas reconhecidas: ${Object.keys(idx).map(k => ROTULO[k] || k).join(', ') || 'nenhuma'}.</div>
         ${avisos.semData ? `<div class="aviso">${avisos.semData} linha(s) sem data válida foram ignoradas.</div>` : ''}
         ${avisos.anoEstranho ? `<div class="aviso">⚠ ${avisos.anoEstranho} linha(s) com ano fora do esperado (ex.: 2023 no lugar de 2026). Confira a planilha antes de importar.</div>` : ''}
         ${avisos.motorista.size ? `<div class="aviso">Motoristas não identificados (ficam sem motorista, com o nome na observação): ${lst(avisos.motorista)}</div>` : ''}
