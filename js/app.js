@@ -25,6 +25,8 @@
   const PRIORIDADES = ['Baixa', 'Normal', 'Alta', 'Urgente'];
   const ATENDIMENTOS = ['Em tratamento', 'Atendido', 'Cancelado'];  // resultado do atendimento pela Araújo Abreu
   const atend = d => d.atendimento || 'Em tratamento';
+  const ehSolicitacao = d => d.canal === 'Extra POOL' || d.canal === 'Táxi Externo';  // atendimento/avaliação/motorista/veículo editáveis
+  const estrelas = n => '★'.repeat(n || 0) + '☆'.repeat(5 - (n || 0));
   const CORES = ['#43807A', '#B95946', '#4A3041', '#5B8DB8', '#C99A2E', '#7A6A8E', '#2F7D67', '#8C8279'];
 
   function toast(msg, tipo = '') {
@@ -283,7 +285,8 @@
     ['motorista', 'Motorista', d => nomeMot(d.motorista_id)],
     ['veiculo', 'Veículo', d => codVei(d.veiculo_id)],
     ['status', 'Status', d => d.status],
-    ['atendimento', 'Atendimento Araújo Abreu', d => ATENDIMENTOS.indexOf(atend(d))],
+    ['atendimento', 'Atendimento Araújo Abreu', d => ehSolicitacao(d) ? ATENDIMENTOS.indexOf(atend(d)) : -1],
+    ['avaliacao', 'Avaliação', d => ehSolicitacao(d) ? (d.avaliacao || 0) : -1],
     ['prioridade', 'Prioridade', d => PRIORIDADES.indexOf(d.prioridade)],
   ];
   function ordenar(L) {
@@ -337,13 +340,17 @@
       <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : '<span class="tag">Não classificado</span>'}</td>
       <td>${esc(d.gerencia || d.area || '')}</td>
       <td class="quebra">${esc(traj)}${d.solicitante ? `<br><small>👤 ${esc(d.solicitante)}${d.vinculo ? ' · ' + d.vinculo : ''}</small>` : ''}</td>
-      <td>${ed ? `<select class="inl ${d.motorista_id ? '' : 'vazio-sel'}" data-campo="motorista_id" title="Motorista que atendeu"><option value="">— sem motorista —</option>${S.motoristas.filter(m => m.ativo || m.id === d.motorista_id).map(m => `<option value="${m.id}" ${m.id === d.motorista_id ? 'selected' : ''}>${esc(primeiroNome(m.nome))}</option>`).join('')}</select>`
+      <td>${ed && ehSolicitacao(d) ? `<select class="inl ${d.motorista_id ? '' : 'vazio-sel'}" data-campo="motorista_id" title="Motorista que atendeu"><option value="">— sem motorista —</option>${S.motoristas.filter(m => m.ativo || m.id === d.motorista_id).map(m => `<option value="${m.id}" ${m.id === d.motorista_id ? 'selected' : ''}>${esc(primeiroNome(m.nome))}</option>`).join('')}</select>`
         : esc(primeiroNome(nomeMot(d.motorista_id))) || '<span class="tag st-Pendente">sem motorista</span>'}</td>
-      <td>${ed ? `<select class="inl ${d.veiculo_id ? '' : 'vazio-sel'}" data-campo="veiculo_id" title="Veículo do atendimento"><option value="">—</option>${S.veiculos.filter(v => v.ativo || v.id === d.veiculo_id).map(v => `<option value="${v.id}" ${v.id === d.veiculo_id ? 'selected' : ''}>${esc(v.codigo)}</option>`).join('')}</select>`
+      <td>${ed && ehSolicitacao(d) ? `<select class="inl ${d.veiculo_id ? '' : 'vazio-sel'}" data-campo="veiculo_id" title="Veículo do atendimento"><option value="">—</option>${S.veiculos.filter(v => v.ativo || v.id === d.veiculo_id).map(v => `<option value="${v.id}" ${v.id === d.veiculo_id ? 'selected' : ''}>${esc(v.codigo)}</option>`).join('')}</select>`
         : esc(codVei(d.veiculo_id))}</td>
       <td><span class="tag st-${slug(d.status)}">${esc(d.status)}</span></td>
-      <td>${ed ? `<select class="inl at-${slug(atend(d))}" data-campo="atendimento" title="Atendimento pela Araújo Abreu">${ATENDIMENTOS.map(a => `<option ${a === atend(d) ? 'selected' : ''}>${a}</option>`).join('')}</select>`
+      <td>${!ehSolicitacao(d) ? '<small class="na">—</small>' : ed
+        ? `<div class="seg" data-campo="atendimento">${ATENDIMENTOS.map(a => `<button type="button" class="seg-b at-${slug(a)} ${a === atend(d) ? 'on' : ''}" data-val="${a}">${a}</button>`).join('')}</div>`
         : `<span class="tag at-${slug(atend(d))}">${esc(atend(d))}</span>`}</td>
+      <td>${!ehSolicitacao(d) ? '<small class="na">—</small>' : ed
+        ? `<div class="stars" data-campo="avaliacao" title="Avaliação do atendimento">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-val="${n}" class="${n <= (d.avaliacao || 0) ? 'on' : ''}" title="${n} de 5">★</button>`).join('')}</div>`
+        : `<span class="stars-ro">${d.avaliacao ? estrelas(d.avaliacao) : '—'}</span>`}</td>
       <td>${d.prioridade !== 'Normal' ? `<span class="tag pri-${d.prioridade}">${d.prioridade}</span>` : '<small>Normal</small>'}</td>
       <td class="quebra">${esc(d.observacao || '')}</td>
       ${ed ? `<td><div class="mini-acoes"><button class="btn claro mini" data-editar="${d.id}" title="Editar">✎</button><button class="btn claro mini" data-excluir="${d.id}" title="Excluir">🗑</button></div></td>` : ''}
@@ -374,7 +381,17 @@
     $('#pgProx')?.addEventListener('click', () => { S.page++; render(true); });
     $$('[data-editar]').forEach(b => b.addEventListener('click', () => formDemanda(byId('demandas', b.dataset.editar))));
     $$('[data-excluir]').forEach(b => b.addEventListener('click', () => excluirDemandas([b.dataset.excluir])));
-    $$('tbody tr[data-id]').forEach(tr => tr.addEventListener('dblclick', e => { if (podeEditar() && !e.target.closest('button,input,select')) formDemanda(byId('demandas', tr.dataset.id)); }));
+    $$('tbody tr[data-id]').forEach(tr => tr.addEventListener('dblclick', e => { if (podeEditar() && !e.target.closest('button,input,select,.seg,.stars')) formDemanda(byId('demandas', tr.dataset.id)); }));
+    $$('.seg .seg-b').forEach(b => b.addEventListener('click', async () => {
+      const id = b.closest('tr').dataset.id; if (b.classList.contains('on')) return;
+      b.parentElement.querySelectorAll('.seg-b').forEach(x => x.classList.toggle('on', x === b));
+      if (await salvarDemanda({ id, atendimento: b.dataset.val }, true)) toast(`Atendimento: ${b.dataset.val}.`, 'ok');
+    }));
+    $$('.stars button').forEach(b => b.addEventListener('click', async () => {
+      const id = b.closest('tr').dataset.id, d = byId('demandas', id);
+      const n = +b.dataset.val, novo = d.avaliacao === n ? null : n;  // clicar na mesma estrela apaga a nota
+      if (await salvarDemanda({ id, avaliacao: novo }, true)) toast(novo ? `Avaliação: ${novo} estrela(s).` : 'Avaliação removida.', 'ok');
+    }));
     $$('select.inl').forEach(el => el.addEventListener('change', async () => {
       const id = el.closest('tr').dataset.id, campo = el.dataset.campo;
       el.disabled = true;
@@ -401,6 +418,9 @@
     if (v('#loteVei')) patch.veiculo_id = v('#loteVei') === '__limpar' ? null : v('#loteVei');
     if (v('#lotePri')) patch.prioridade = v('#lotePri');
     if (v('#loteAtend')) patch.atendimento = v('#loteAtend');
+    if ((patch.atendimento || patch.motorista_id !== undefined || patch.veiculo_id !== undefined) && [...S.sel].some(id => !ehSolicitacao(byId('demandas', id) || {}))) {
+      if (!confirm('Atendimento, motorista e veículo valem só para Extra POOL e Táxi Externo. As linhas do POOL Interno selecionadas também serão alteradas. Continuar?')) return;
+    }
     if (!Object.keys(patch).length) return toast('Escolha ao menos uma alteração.');
     const ids = [...S.sel];
     try {
@@ -692,6 +712,7 @@
       <label>Status${sel('status', STATUS.map(s => [s, s]), d.status)}</label>
       <label>Prioridade${sel('prioridade', PRIORIDADES.map(p => [p, p]), d.prioridade)}</label>
       <label>Atendimento Araújo Abreu${sel('atendimento', ATENDIMENTOS.map(a => [a, a]), atend(d))}</label>
+      <label>Avaliação do atendimento${sel('avaliacao', [1, 2, 3, 4, 5].map(n => [String(n), estrelas(n) + ' (' + n + ')']), d.avaliacao ? String(d.avaliacao) : '', '— sem avaliação —')}</label>
       <label>Gerência solicitante<input name="gerencia" list="dlGer" value="${esc(d.gerencia || '')}" placeholder="ex.: GEADM"></label>
       <label>Área atendida<input name="area" list="dlArea" value="${esc(d.area || '')}" placeholder="ex.: GAINF"></label>
       <label>Passageiro / cliente<span style="display:flex;gap:6px"><input name="solicitante" value="${esc(d.solicitante || '')}" style="flex:2">${sel('vinculo', [['Hydro', 'Hydro'], ['Terceiro', 'Terceiro']], d.vinculo, '—').replace('<select', '<select style="flex:1"')}</span></label>
@@ -708,6 +729,7 @@
         const v = lerForm(m);
         if (!v.data) { toast('Informe a data.', 'erro'); return false; }
         if (v.gerencia) v.gerencia = v.gerencia.toUpperCase();
+        v.avaliacao = v.avaliacao ? +v.avaliacao : null;
         if (v.area) v.area = v.area.toUpperCase();
         return salvarDemanda(novo ? v : { id: d.id, ...v });
       },
@@ -1093,7 +1115,7 @@
     exportar(L.map(d => ({
       Data: fmtData(d.data), 'Hora solicitou': (d.hora || '').slice(0, 5), 'Hora POOL chegou': (d.hora_fim || '').slice(0, 5), Canal: d.canal, Tipo: tipoDe(d.tipo_id)?.nome || '', Gerência: d.gerencia || '', Área: d.area || '',
       'Passageiro/cliente': d.solicitante || '', Vínculo: d.vinculo || '', Origem: d.origem || '', Destino: d.destino || '', Rota: d.rota || '', Motorista: nomeMot(d.motorista_id), Veículo: codVei(d.veiculo_id),
-      Status: d.status, 'Atendimento Araújo Abreu': atend(d), Prioridade: d.prioridade, Observação: d.observacao || ''
+      Status: d.status, 'Atendimento Araújo Abreu': ehSolicitacao(d) ? atend(d) : '', Avaliação: ehSolicitacao(d) && d.avaliacao ? d.avaliacao : '', Prioridade: d.prioridade, Observação: d.observacao || ''
     })), 'demandas');
   }
 

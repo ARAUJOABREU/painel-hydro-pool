@@ -277,3 +277,4 @@ create index if not exists demandas_id_origem_idx on public.demandas (id_origem)
 -- ---------- Atendimento pela Araújo Abreu ----------
 alter table public.demandas add column if not exists atendimento text not null default 'Em tratamento'
   check (atendimento in ('Em tratamento','Atendido','Cancelado'));
+alter table public.demandas add column if not exists avaliacao smallint check (avaliacao between 1 and 5);
