@@ -313,13 +313,9 @@
   function cardsCanais() {
     const base = filtrar(S.demandas, { ...S.f, canal: '' });
     const per = S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes);
-    const pct = n => base.length ? num(n / base.length * 100) + '% do total' : '—';
-    const item = (canal, titulo, n, cls) => `<div class="card ${cls} card-canal ${S.f.canal === canal ? 'ativo' : ''}" data-canal="${esc(canal)}" title="Clique para filtrar">
-      <small>${titulo}</small><b>${num(n)}</b><em>${canal ? pct(n) : per}</em></div>`;
-    return `<div class="cards">
-      ${item('', 'Total dos três processos', base.length, 'c3')}
-      ${CANAIS.map((c, i) => item(c, c, base.filter(d => d.canal === c).length, ['', 'c2', 'c4'][i])).join('')}
-    </div>`;
+    const item = (canal, n, cls) => `<div class="card ${cls} card-canal ${S.f.canal === canal ? 'ativo' : ''}" data-canal="${esc(canal)}" title="Clique para filtrar (clique de novo para mostrar todos)">
+      <small>${canal}</small><b>${num(n)}</b><em>${per}${base.length ? ' · ' + num(n / base.length * 100) + '%' : ''}</em></div>`;
+    return `<div class="cards">${CANAIS.map((c, i) => item(c, base.filter(d => d.canal === c).length, ['', 'c2', 'c4'][i])).join('')}</div>`;
   }
   function linhaDemanda(d, ed) {
     const t = tipoDe(d.tipo_id);
@@ -352,7 +348,7 @@
   }
   VIEWS.demandas.ligar = () => {
     ligarFiltros();
-    $$('.card-canal').forEach(c => c.addEventListener('click', () => { S.f.canal = c.dataset.canal; S.page = 0; render(true); }));
+    $$('.card-canal').forEach(c => c.addEventListener('click', () => { S.f.canal = S.f.canal === c.dataset.canal ? '' : c.dataset.canal; S.page = 0; render(true); }));
     $('#novaDemanda')?.addEventListener('click', () => formDemanda());
     $('#importar')?.addEventListener('click', abrirImportacao);
     $('#exportar').addEventListener('click', () => exportarDemandas(S._filtradas));
