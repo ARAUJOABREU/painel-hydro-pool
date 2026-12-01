@@ -116,6 +116,10 @@
     }
     const i = lista.findIndex(x => x.id === novo.id);
     if (i >= 0) lista[i] = { ...lista[i], ...novo }; else lista.push(novo);
+    if (k === 'folhas' && novo.status === 'Em revisão' && S.esperando?.has(novo.id)) {
+      S.esperando.delete(novo.id);
+      setTimeout(() => { if ($('#modal').classList.contains('hidden')) revisarFolha(byId('folhas', novo.id)); }, 300);
+    }
     if (k === 'perfis' && !SEM_LOGIN && novo.id === S.user.id && novo.papel !== S.papel) { S.papel = novo.papel; S.perfil = novo; toast('Seu nível de acesso foi alterado para ' + novo.papel + '.'); }
     return true;
   }
@@ -869,6 +873,7 @@
   async function enviarFolhas(arquivos) {
     const ok = arquivos.filter(f => /pdf|jpe?g|png|webp/i.test(f.type));
     if (!ok.length) return toast('Envie um PDF ou uma imagem (JPG/PNG).', 'erro');
+    if (ok.length === 1) S.abrirAoLer = true;  // uma folha só: abre a conferência ao terminar a leitura
     for (const arq of ok) {
       if (arq.size > 25 * 1024 * 1024) { toast(`${arq.name}: arquivo maior que 25 MB.`, 'erro'); continue; }
       try {
@@ -882,10 +887,12 @@
         const { data: [f2], error: e2 } = await sb.from('folhas').update({ arquivo_path: path }).eq('id', f.id).select();
         if (e2) throw e2;
         aplicar('folhas', 'UPDATE', f2);
+        if (S.abrirAoLer) (S.esperando = S.esperando || new Set()).add(f.id);
         render(true);
         await lerFolha(f.id, true);
       } catch (e) { erro(e, arq.name); }
     }
+    S.abrirAoLer = false;
     render(true);
   }
   async function lerFolha(id, silencioso) {
@@ -1164,10 +1171,10 @@
   function abrirImportacao() {
     let preparado = null;
     const md = modal('Importar planilha', `
-      <div class="aviso">Aceita <b>Excel (.xlsx/.xls)</b> ou <b>CSV</b>. A primeira linha com a coluna <b>Data</b> é usada como cabeçalho.
+      <div class="aviso">Aceita <b>Excel (.xlsx/.xls)</b>, <b>CSV</b> ou o <b>PDF/foto da folha "Controle de Viagem Serviço POOL"</b> (o painel lê a folha e abre a conferência). A primeira linha com a coluna <b>Data</b> é usada como cabeçalho.
         Colunas reconhecidas: ${Object.values(ROTULO).join(', ')}. Motoristas, veículos, tipos e status são ajustados automaticamente para os cadastros.</div>
       <div class="form">
-        <label class="full">Arquivo<input type="file" id="impArq" accept=".xlsx,.xls,.csv,.txt"></label>
+        <label class="full">Arquivo<input type="file" id="impArq" accept=".xlsx,.xls,.csv,.txt,.pdf,.jpg,.jpeg,.png,.webp"></label>
         <label>Canal padrão (se a planilha não tiver)${sel('impCanal', CANAIS.map(c => [c, c]), 'POOL Interno')}</label>
         <label>Status padrão${sel('impStatus', STATUS.map(s => [s, s]), 'Concluído')}</label>
         <label style="flex-direction:row;align-items:center;gap:8px" class="full"><input type="checkbox" id="impDup" checked> Ignorar linhas que já existem no painel (evita duplicar ao reimportar)</label>
@@ -1198,6 +1205,15 @@
     $('#impDup', md).addEventListener('change', reprocessar);
     $('#impArq', md).addEventListener('change', async e => {
       const f = e.target.files[0]; if (!f) return;
+      if (/pdf|image\//i.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name)) {
+        // folha digitalizada: vai para a leitura automática e abre a conferência ao terminar
+        $('[data-fechar]', md).click();
+        S.abrirAoLer = true;
+        ir('folhas');
+        toast('Folha enviada. Lendo… a conferência abre sozinha quando terminar.', 'ok');
+        enviarFolhas([f]);
+        return;
+      }
       try {
         const buf = await f.arrayBuffer();
         const csv = /\.(csv|txt)$/i.test(f.name);
