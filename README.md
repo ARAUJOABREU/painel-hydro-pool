@@ -8,6 +8,7 @@ Painel web da Central de Transportes MPSA. Os dados ficam no **Supabase**, e o s
 |---|---|
 | **Visão Geral** | Indicadores e gráficos de todas as demandas, com um único filtro de mês, canal, tipo, status, motorista e gerência. Clicar numa barra abre a lista já filtrada. |
 | **Demandas** | Tabela única com POOL interno, extras e táxi. Permite criar, editar e excluir demandas, além de classificar, mudar status e atribuir motorista ou veículo **em lote**. Importa planilhas Excel/CSV sem duplicar o que já existe e exporta para Excel. |
+| **Folhas do POOL** | Anexe o PDF (ou foto) da folha manuscrita "Controle de Viagem Serviço POOL". O painel lê com o Claude (função `ler-folha` no Supabase), mostra as linhas ao lado da folha para conferir/corrigir e salva no POOL Interno. Precisa do segredo `ANTHROPIC_API_KEY` em Supabase → Edge Functions → Secrets. |
 | **Distribuição** | Quadro por motorista para **dividir as demandas do dia**. Os cartões são arrastados entre colunas, ou o botão "Distribuir automaticamente" equilibra a carga. |
 | **Horas Extras** | Lançamento e acompanhamento de horas extras por colaborador e por mês. |
 | **Equipe** | Fichas dos colaboradores, com foto, CNH, treinamentos e número de atendimentos. |

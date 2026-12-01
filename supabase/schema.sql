@@ -225,3 +225,47 @@ begin
     execute format('create policy publico_total on public.%I for all to anon using (true) with check (true)', t);
   end loop;
 end $$;
+
+-- ---------- Folhas do POOL (digitalização da folha manuscrita) ----------
+create table if not exists public.folhas (
+  id uuid primary key default gen_random_uuid(),
+  nome_arquivo text,
+  arquivo_path text,
+  tipo_arquivo text,
+  paginas int,
+  status text not null default 'Enviada'
+    check (status in ('Enviada','Lendo','Em revisão','Concluída','Erro')),
+  erro text,
+  conteudo jsonb,            -- leitura: {paginas:[{pagina,data,numero_carro,linhas:[...]}]}
+  demandas_salvas int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+drop trigger if exists trg_upd on public.folhas;
+create trigger trg_upd before update on public.folhas for each row execute function public.set_updated();
+alter table public.folhas enable row level security;
+drop policy if exists ler on public.folhas;
+create policy ler on public.folhas for select to authenticated using (true);
+drop policy if exists gravar on public.folhas;
+create policy gravar on public.folhas for all to authenticated
+  using (public.meu_papel() in ('admin','editor')) with check (public.meu_papel() in ('admin','editor'));
+drop policy if exists publico_total on public.folhas;
+create policy publico_total on public.folhas for all to anon using (true) with check (true);
+grant select, insert, update, delete on public.folhas to anon, authenticated;
+
+alter table public.demandas add column if not exists folha_id uuid references public.folhas(id) on delete set null;
+alter table public.demandas add column if not exists folha_pagina int;
+alter table public.demandas add column if not exists folha_linha int;
+create index if not exists demandas_folha_idx on public.demandas (folha_id);
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('folhas', 'folhas', true, 26214400, array['application/pdf','image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+drop policy if exists folhas_anon_ler on storage.objects;
+create policy folhas_anon_ler on storage.objects for select to anon, authenticated using (bucket_id = 'folhas');
+drop policy if exists folhas_anon_enviar on storage.objects;
+create policy folhas_anon_enviar on storage.objects for insert to anon, authenticated with check (bucket_id = 'folhas');
+drop policy if exists folhas_anon_apagar on storage.objects;
+create policy folhas_anon_apagar on storage.objects for delete to anon, authenticated using (bucket_id = 'folhas');
+-- (adicionar "folhas" à publicação supabase_realtime)
