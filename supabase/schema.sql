@@ -273,3 +273,7 @@ create policy folhas_anon_apagar on storage.objects for delete to anon, authenti
 -- ---------- Id da planilha de origem (evita duplicar ao reimportar) ----------
 alter table public.demandas add column if not exists id_origem text;
 create index if not exists demandas_id_origem_idx on public.demandas (id_origem);
+
+-- ---------- Atendimento pela Araújo Abreu ----------
+alter table public.demandas add column if not exists atendimento text not null default 'Em tratamento'
+  check (atendimento in ('Em tratamento','Atendido','Cancelado'));

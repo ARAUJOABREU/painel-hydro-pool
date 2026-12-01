@@ -23,6 +23,8 @@
   const STATUS = ['Pendente', 'Em tratamento', 'Aprovado', 'Em andamento', 'Concluído', 'Rejeitado', 'Cancelado'];
   const ABERTOS = ['Pendente', 'Em tratamento', 'Em andamento'];  // Aprovado/Concluído = atendidas
   const PRIORIDADES = ['Baixa', 'Normal', 'Alta', 'Urgente'];
+  const ATENDIMENTOS = ['Em tratamento', 'Atendido', 'Cancelado'];  // resultado do atendimento pela Araújo Abreu
+  const atend = d => d.atendimento || 'Em tratamento';
   const CORES = ['#43807A', '#B95946', '#4A3041', '#5B8DB8', '#C99A2E', '#7A6A8E', '#2F7D67', '#8C8279'];
 
   function toast(msg, tipo = '') {
@@ -59,7 +61,7 @@
     user: null, perfil: null, papel: 'leitor',
     motoristas: [], veiculos: [], tipos: [], demandas: [], horas: [], perfis: [], folhas: [],
     view: 'geral',
-    f: { mes: 'todos', canal: '', tipo: '', status: '', motorista: '', gerencia: '', busca: '' },
+    f: { mes: 'todos', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' },
     sort: { col: 'data', dir: -1 }, page: 0, porPagina: 50, sel: new Set(),
     dist: { data: hojeISO(), canal: '', atrasadas: true },
     he: { mes: 'todos', motorista: '' },
@@ -161,8 +163,9 @@
       if (f.status && (f.status === '__abertos' ? !ABERTOS.includes(d.status) : d.status !== f.status)) return false;
       if (f.motorista && (f.motorista === '__sem' ? d.motorista_id : d.motorista_id !== f.motorista)) return false;
       if (f.gerencia && (d.gerencia || d.area || '') !== f.gerencia) return false;
+      if (f.atendimento && atend(d) !== f.atendimento) return false;
       if (b) {
-        const txt = semAcento([d.origem, d.destino, d.rota, d.gerencia, d.area, d.solicitante, d.observacao, nomeMot(d.motorista_id), codVei(d.veiculo_id), tipoDe(d.tipo_id)?.nome, d.status, d.canal].join(' '));
+        const txt = semAcento([d.origem, d.destino, d.rota, d.gerencia, d.area, d.solicitante, d.observacao, nomeMot(d.motorista_id), codVei(d.veiculo_id), tipoDe(d.tipo_id)?.nome, d.status, atend(d), d.canal].join(' '));
         if (!b.split(/\s+/).every(p => txt.includes(p))) return false;
       }
       return true;
@@ -181,6 +184,7 @@
       <label>Tipo<select data-f="tipo">${opcoes([['__sem', '— Não classificado —'], ...S.tipos.map(t => [t.id, t.nome])], f.tipo)}</select></label>
       <label>Status<select data-f="status">${opcoes([['__abertos', '— Em aberto —'], ...STATUS.map(s => [s, s])], f.status)}</select></label>
       <label>Motorista<select data-f="motorista">${opcoes([['__sem', '— Sem motorista —'], ...S.motoristas.map(m => [m.id, m.nome])], f.motorista)}</select></label>
+      <label>Atendimento<select data-f="atendimento">${opcoes(ATENDIMENTOS.map(a => [a, a]), f.atendimento)}</select></label>
       <label>Gerência/Área<select data-f="gerencia">${opcoes(ger.map(g => [g, g]), f.gerencia, 'Todas')}</select></label>
       <label>Buscar<input type="search" data-f="busca" value="${esc(f.busca)}" placeholder="origem, destino, motivo…"></label>
       <button class="btn claro" id="limparFiltros" type="button">Limpar</button>${extra}
@@ -194,7 +198,7 @@
         t = setTimeout(() => { S.f[el.dataset.f] = el.value; S.page = 0; render(true); }, el.tagName === 'INPUT' ? 300 : 0);
       });
     });
-    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', canal: '', tipo: '', status: '', motorista: '', gerencia: '', busca: '' }; S.page = 0; render(); });
+    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' }; S.page = 0; render(); });
   }
 
   // ===================================================================
@@ -279,6 +283,7 @@
     ['motorista', 'Motorista', d => nomeMot(d.motorista_id)],
     ['veiculo', 'Veículo', d => codVei(d.veiculo_id)],
     ['status', 'Status', d => d.status],
+    ['atendimento', 'Atendimento Araújo Abreu', d => ATENDIMENTOS.indexOf(atend(d))],
     ['prioridade', 'Prioridade', d => PRIORIDADES.indexOf(d.prioridade)],
   ];
   function ordenar(L) {
@@ -332,9 +337,13 @@
       <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : '<span class="tag">Não classificado</span>'}</td>
       <td>${esc(d.gerencia || d.area || '')}</td>
       <td class="quebra">${esc(traj)}${d.solicitante ? `<br><small>👤 ${esc(d.solicitante)}${d.vinculo ? ' · ' + d.vinculo : ''}</small>` : ''}</td>
-      <td>${esc(primeiroNome(nomeMot(d.motorista_id))) || '<span class="tag st-Pendente">sem motorista</span>'}</td>
-      <td>${esc(codVei(d.veiculo_id))}</td>
+      <td>${ed ? `<select class="inl ${d.motorista_id ? '' : 'vazio-sel'}" data-campo="motorista_id" title="Motorista que atendeu"><option value="">— sem motorista —</option>${S.motoristas.filter(m => m.ativo || m.id === d.motorista_id).map(m => `<option value="${m.id}" ${m.id === d.motorista_id ? 'selected' : ''}>${esc(primeiroNome(m.nome))}</option>`).join('')}</select>`
+        : esc(primeiroNome(nomeMot(d.motorista_id))) || '<span class="tag st-Pendente">sem motorista</span>'}</td>
+      <td>${ed ? `<select class="inl ${d.veiculo_id ? '' : 'vazio-sel'}" data-campo="veiculo_id" title="Veículo do atendimento"><option value="">—</option>${S.veiculos.filter(v => v.ativo || v.id === d.veiculo_id).map(v => `<option value="${v.id}" ${v.id === d.veiculo_id ? 'selected' : ''}>${esc(v.codigo)}</option>`).join('')}</select>`
+        : esc(codVei(d.veiculo_id))}</td>
       <td><span class="tag st-${slug(d.status)}">${esc(d.status)}</span></td>
+      <td>${ed ? `<select class="inl at-${slug(atend(d))}" data-campo="atendimento" title="Atendimento pela Araújo Abreu">${ATENDIMENTOS.map(a => `<option ${a === atend(d) ? 'selected' : ''}>${a}</option>`).join('')}</select>`
+        : `<span class="tag at-${slug(atend(d))}">${esc(atend(d))}</span>`}</td>
       <td>${d.prioridade !== 'Normal' ? `<span class="tag pri-${d.prioridade}">${d.prioridade}</span>` : '<small>Normal</small>'}</td>
       <td class="quebra">${esc(d.observacao || '')}</td>
       ${ed ? `<td><div class="mini-acoes"><button class="btn claro mini" data-editar="${d.id}" title="Editar">✎</button><button class="btn claro mini" data-excluir="${d.id}" title="Excluir">🗑</button></div></td>` : ''}
@@ -346,6 +355,7 @@
       <select id="loteStatus"><option value="">Mudar status…</option>${STATUS.map(s => `<option>${s}</option>`).join('')}</select>
       <select id="loteMot"><option value="">Atribuir motorista…</option><option value="__limpar">— sem motorista —</option>${S.motoristas.filter(m => m.ativo).map(m => `<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select>
       <select id="loteVei"><option value="">Atribuir veículo…</option><option value="__limpar">— sem veículo —</option>${S.veiculos.filter(v => v.ativo).map(v => `<option value="${v.id}">${esc(v.codigo)}</option>`).join('')}</select>
+      <select id="loteAtend"><option value="">Atendimento…</option>${ATENDIMENTOS.map(a => `<option>${a}</option>`).join('')}</select>
       <select id="lotePri"><option value="">Prioridade…</option>${PRIORIDADES.map(p => `<option>${p}</option>`).join('')}</select>
       <button class="btn verde mini" id="loteAplicar">Aplicar</button>
       <button class="btn vermelho mini" id="loteExcluir">Excluir</button>
@@ -364,7 +374,14 @@
     $('#pgProx')?.addEventListener('click', () => { S.page++; render(true); });
     $$('[data-editar]').forEach(b => b.addEventListener('click', () => formDemanda(byId('demandas', b.dataset.editar))));
     $$('[data-excluir]').forEach(b => b.addEventListener('click', () => excluirDemandas([b.dataset.excluir])));
-    $$('tbody tr[data-id]').forEach(tr => tr.addEventListener('dblclick', e => { if (podeEditar() && !e.target.closest('button,input')) formDemanda(byId('demandas', tr.dataset.id)); }));
+    $$('tbody tr[data-id]').forEach(tr => tr.addEventListener('dblclick', e => { if (podeEditar() && !e.target.closest('button,input,select')) formDemanda(byId('demandas', tr.dataset.id)); }));
+    $$('select.inl').forEach(el => el.addEventListener('change', async () => {
+      const id = el.closest('tr').dataset.id, campo = el.dataset.campo;
+      el.disabled = true;
+      const ok = await salvarDemanda({ id, [campo]: el.value || null }, true);
+      if (ok) toast({ motorista_id: 'Motorista', veiculo_id: 'Veículo', atendimento: 'Atendimento' }[campo] + ' salvo.', 'ok');
+      else el.disabled = false;
+    }));
     $$('.marca').forEach(c => c.addEventListener('change', () => { const id = c.closest('tr').dataset.id; c.checked ? S.sel.add(id) : S.sel.delete(id); render(true); }));
     $('#marcarPagina')?.addEventListener('change', e => {
       $$('tbody tr[data-id]').forEach(tr => e.target.checked ? S.sel.add(tr.dataset.id) : S.sel.delete(tr.dataset.id)); render(true);
@@ -383,6 +400,7 @@
     if (v('#loteMot')) patch.motorista_id = v('#loteMot') === '__limpar' ? null : v('#loteMot');
     if (v('#loteVei')) patch.veiculo_id = v('#loteVei') === '__limpar' ? null : v('#loteVei');
     if (v('#lotePri')) patch.prioridade = v('#lotePri');
+    if (v('#loteAtend')) patch.atendimento = v('#loteAtend');
     if (!Object.keys(patch).length) return toast('Escolha ao menos uma alteração.');
     const ids = [...S.sel];
     try {
@@ -673,6 +691,7 @@
       <label>Tipo de demanda${sel('tipo_id', S.tipos.filter(t => t.ativo || t.id === d.tipo_id).map(t => [t.id, t.nome]), d.tipo_id, '— não classificado —')}</label>
       <label>Status${sel('status', STATUS.map(s => [s, s]), d.status)}</label>
       <label>Prioridade${sel('prioridade', PRIORIDADES.map(p => [p, p]), d.prioridade)}</label>
+      <label>Atendimento Araújo Abreu${sel('atendimento', ATENDIMENTOS.map(a => [a, a]), atend(d))}</label>
       <label>Gerência solicitante<input name="gerencia" list="dlGer" value="${esc(d.gerencia || '')}" placeholder="ex.: GEADM"></label>
       <label>Área atendida<input name="area" list="dlArea" value="${esc(d.area || '')}" placeholder="ex.: GAINF"></label>
       <label>Passageiro / cliente<span style="display:flex;gap:6px"><input name="solicitante" value="${esc(d.solicitante || '')}" style="flex:2">${sel('vinculo', [['Hydro', 'Hydro'], ['Terceiro', 'Terceiro']], d.vinculo, '—').replace('<select', '<select style="flex:1"')}</span></label>
@@ -1074,7 +1093,7 @@
     exportar(L.map(d => ({
       Data: fmtData(d.data), 'Hora solicitou': (d.hora || '').slice(0, 5), 'Hora POOL chegou': (d.hora_fim || '').slice(0, 5), Canal: d.canal, Tipo: tipoDe(d.tipo_id)?.nome || '', Gerência: d.gerencia || '', Área: d.area || '',
       'Passageiro/cliente': d.solicitante || '', Vínculo: d.vinculo || '', Origem: d.origem || '', Destino: d.destino || '', Rota: d.rota || '', Motorista: nomeMot(d.motorista_id), Veículo: codVei(d.veiculo_id),
-      Status: d.status, Prioridade: d.prioridade, Observação: d.observacao || ''
+      Status: d.status, 'Atendimento Araújo Abreu': atend(d), Prioridade: d.prioridade, Observação: d.observacao || ''
     })), 'demandas');
   }
 

@@ -212,3 +212,11 @@ td .mini-acoes{display:flex;gap:4px}
 .conf-legenda .duv{padding:0 5px;border:1px solid #e0b100;border-radius:4px}
 .ok{color:#2f9e6b;font-size:12px;margin-right:3px}.nok{color:#d9822b;font-size:12px;margin-right:3px}
 @media (max-width:1000px){.conferir{grid-template-columns:1fr}.conf-doc iframe{height:50vh}}
+
+/* edição direto na tabela */
+select.inl{padding:4px 6px;border:1px solid #d9cfc6;border-radius:6px;font-size:12px;background:#fff;max-width:150px;cursor:pointer}
+select.inl:hover{border-color:var(--verde2)}
+select.inl.vazio-sel{color:#8a5a00;background:#fdf6e3;border-color:#ecd9a6}
+select.at-Em-tratamento,.tag.at-Em-tratamento{background:#e3ecf8;color:#2b5a91;border-color:#b9cde8;font-weight:700}
+select.at-Atendido,.tag.at-Atendido{background:#dff3ea;color:#1b6b4f;border-color:#a9dcc5;font-weight:700}
+select.at-Cancelado,.tag.at-Cancelado{background:#f8e1dc;color:#a43f2b;border-color:#ecb8ac;font-weight:700}
