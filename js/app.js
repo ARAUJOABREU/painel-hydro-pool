@@ -1131,7 +1131,8 @@
   // ===================================================================
   // ordem importa: campos mais específicos primeiro (cada coluna da planilha é usada uma vez só)
   const SINONIMOS = {
-    data: ['data', 'dia', 'data da viagem', 'data solicitacao', 'data da solicitacao', 'data do atendimento'],
+    // "Coluna1" = data em que o atendimento será realizado (planilha de solicitações Extra POOL / Táxi)
+    data: ['coluna1', 'coluna 1', 'data do atendimento', 'data da viagem', 'data', 'dia', 'data solicitacao', 'data da solicitacao', 'data do atendimento'],
     origem: ['origem', 'rota origem', 'local de origem', 'saida de', 'de'],
     destino: ['destino', 'rota destino', 'local de destino', 'para', 'chegada em'],
     hora_fim: ['pool chegou', 'horario que o pool chegou', 'horario chegada', 'hora chegada', 'hora de chegada', 'horario de chegada', 'chegada', 'hora fim', 'termino'],
