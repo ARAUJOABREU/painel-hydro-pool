@@ -828,7 +828,7 @@
       ${ed ? `<label class="soltar" id="soltar">
         <input type="file" id="folhaArq" accept="application/pdf,image/jpeg,image/png,image/webp" multiple hidden>
         <b>📄 Clique aqui ou arraste o PDF da folha</b>
-        <span>PDF (uma ou várias páginas) ou foto (JPG/PNG) · até 25 MB · até 30 páginas por arquivo</span>
+        <span>PDF (uma ou várias páginas) ou foto (JPG/PNG) · até 25 MB · até 30 páginas por arquivo · leitura gratuita com Google Gemini</span>
       </label>` : ''}
       <div class="cards">
         <div class="card"><small>Folhas enviadas</small><b>${L.length}</b><em>no total</em></div>
@@ -843,7 +843,7 @@
           <td>${f.created_at ? new Date(f.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
           <td class="quebra"><a href="${esc(urlArquivo(f))}" target="_blank" rel="noopener">${esc(f.nome_arquivo || 'arquivo')}</a></td>
           <td>${f.paginas ?? '—'}</td><td>${info || '—'}</td><td>${linhasDe(f) || '—'}</td>
-          <td><span class="tag st-${STATUS_FOLHA[f.status] || ''}">${f.status === 'Lendo' ? '⏳ ' : ''}${esc(f.status)}</span>${f.erro ? `<br><small style="color:var(--tijolo)">${esc(f.erro)}</small>` : ''}</td>
+          <td><span class="tag st-${STATUS_FOLHA[f.status] || ''}">${f.status === 'Lendo' ? `⏳ Lendo${f.paginas ? ` ${(f.conteudo?.paginas || []).length}/${f.paginas}` : '…'}` : esc(f.status)}</span>${f.erro ? `<br><small style="color:var(--tijolo)">${esc(f.erro)}</small>` : ''}</td>
           <td>${f.demandas_salvas || 0}</td>
           <td><div class="mini-acoes">
             ${['Em revisão', 'Concluída'].includes(f.status) ? `<button class="btn ${f.status === 'Concluída' ? 'claro' : 'verde'} mini" data-revisar="${f.id}">${f.status === 'Concluída' ? '✎ Corrigir' : '✔ Conferir'}</button>` : ''}

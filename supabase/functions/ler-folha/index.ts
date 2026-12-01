@@ -1,8 +1,13 @@
 // Edge Function "ler-folha": lê a folha "Controle de Viagem Serviço POOL" (PDF ou foto)
-// com o Claude e grava as linhas em public.folhas.conteudo para revisão no painel.
+// e grava as linhas em public.folhas.conteudo para conferência no painel.
 //
-// Segredo necessário (Supabase → Edge Functions → Secrets): ANTHROPIC_API_KEY
-// Opcional: ANTHROPIC_MODEL (padrão: claude-sonnet-5-5)
+// Leitura GRATUITA com Google Gemini (plano gratuito do Google AI Studio):
+//   segredo GEMINI_API_KEY  (Supabase → Edge Functions → Secrets)
+//   opcional GEMINI_MODEL   (padrão: gemini-3.8-flash; tenta outros modelos gratuitos se faltar cota)
+// Alternativa paga: segredo ANTHROPIC_API_KEY (usado só se não houver GEMINI_API_KEY).
+//
+// Folhas com muitas páginas: a função lê página por página e, se o tempo estiver acabando,
+// chama a si mesma para continuar de onde parou (o plano gratuito limita o tempo de execução).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
@@ -17,41 +22,56 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 const MAX_PAGINAS = 30;
-const PARALELO = 3;
+const TEMPO_MAX_MS = 95_000; // depois disso, continua numa nova execução
+const URL_SB = Deno.env.get("SUPABASE_URL")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
+const GEMINI = Deno.env.get("GEMINI_API_KEY");
+const ANTHROPIC = Deno.env.get("ANTHROPIC_API_KEY");
+const sb = createClient(URL_SB, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const espera = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
-  auth: { persistSession: false },
-});
-
-const FERRAMENTA = {
+// ---------- formato da resposta ----------
+const CAMPOS = ["linha", "motorista", "origem", "destino", "hora_solicitada", "hora_chegada", "gerencia", "vinculo", "nome_cliente", "duvidas"];
+const S = (d: string) => ({ type: "STRING", nullable: true, description: d });
+const ESQUEMA_GEMINI = {
+  type: "OBJECT",
+  properties: {
+    data: S("Data do cabeçalho DD/MM/AAAA, ou null"),
+    numero_carro: S("Número do carro do cabeçalho, ou null"),
+    linhas: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          linha: { type: "INTEGER", description: "Número impresso da linha (1 a 28)" },
+          motorista: S("Motorista"),
+          origem: S("Parte da ROTA antes do X"),
+          destino: S("Parte da ROTA depois do X"),
+          hora_solicitada: S("Horário que o passageiro solicitou o POOL, HH:MM"),
+          hora_chegada: S("Horário que o POOL chegou até o passageiro, HH:MM"),
+          gerencia: S("Gerência de área"),
+          vinculo: S("Hydro ou Terceiro"),
+          nome_cliente: S("Nome do cliente/passageiro"),
+          duvidas: { type: "ARRAY", items: { type: "STRING" }, description: "Campos com leitura incerta" },
+        },
+        required: CAMPOS,
+      },
+    },
+  },
+  required: ["data", "numero_carro", "linhas"],
+};
+const FERRAMENTA_CLAUDE = {
   name: "registrar_pagina",
-  description: "Registra os dados transcritos de UMA página da folha Controle de Viagem Serviço POOL.",
+  description: "Registra os dados transcritos de UMA página da folha.",
   input_schema: {
     type: "object",
     properties: {
-      data: { type: ["string", "null"], description: "Data do cabeçalho no formato DD/MM/AAAA; null se ilegível ou vazia" },
-      numero_carro: { type: ["string", "null"], description: "Número do carro do cabeçalho, como escrito (ex.: POOL 002); null se vazio" },
+      data: { type: ["string", "null"] }, numero_carro: { type: ["string", "null"] },
       linhas: {
-        type: "array",
-        description: "Somente as linhas numeradas que têm algo escrito (ignore linhas totalmente vazias).",
-        items: {
+        type: "array", items: {
           type: "object",
-          properties: {
-            linha: { type: "integer", description: "Número impresso da linha (1 a 28)" },
-            motorista: { type: ["string", "null"] },
-            origem: { type: ["string", "null"], description: "Parte da ROTA antes do X" },
-            destino: { type: ["string", "null"], description: "Parte da ROTA depois do X" },
-            hora_solicitada: { type: ["string", "null"], description: "Horário que o passageiro solicitou o POOL, HH:MM (24h)" },
-            hora_chegada: { type: ["string", "null"], description: "Horário que o POOL chegou até o passageiro, HH:MM (24h)" },
-            gerencia: { type: ["string", "null"], description: "Gerência de área (sigla, ex.: GAINF)" },
-            vinculo: { type: ["string", "null"], enum: ["Hydro", "Terceiro", null], description: "Hydro se marcada a coluna HYDRO; Terceiro se marcada TERCEIROS" },
-            nome_cliente: { type: ["string", "null"], description: "Nome do cliente/passageiro" },
-            duvidas: {
-              type: "array", items: { type: "string" },
-              description: "Nomes dos campos desta linha com leitura incerta (ex.: [\"nome_cliente\",\"hora_chegada\"])",
-            },
-          },
-          required: ["linha", "motorista", "origem", "destino", "hora_solicitada", "hora_chegada", "gerencia", "vinculo", "nome_cliente", "duvidas"],
+          properties: Object.fromEntries(CAMPOS.map((c) => [c, c === "linha" ? { type: "integer" } : c === "duvidas" ? { type: "array", items: { type: "string" } } : { type: ["string", "null"] }])),
+          required: CAMPOS,
         },
       },
     },
@@ -79,19 +99,21 @@ async function contexto() {
   };
 }
 
-function prompt(ctx: Awaited<ReturnType<typeof contexto>>) {
+function instrucoes(ctx: Awaited<ReturnType<typeof contexto>>) {
   return `Esta é uma página digitalizada da folha manuscrita "CONTROLE DE VIAGEM SERVIÇO POOL" (Araújo Abreu, Paragominas/MPSA).
 Cabeçalho: DATA e NÚMERO DO CARRO. Tabela "ROTAS INTERNAS" com linhas numeradas de 1 a 28 e as colunas:
 MOTORISTA | ROTA (origem X destino) | HORÁRIO QUE O PASSAGEIRO SOLICITOU O POOL | HORÁRIO QUE O POOL CHEGOU ATÉ O PASSAGEIRO | GERÊNCIA DE ÁREA | HYDRO | TERCEIROS | NOME DO CLIENTE | ASSINATURA DO CLIENTE.
 
-Transcreva fielmente cada linha preenchida e chame a ferramenta registrar_pagina.
-Regras:
-- Ignore a coluna ASSINATURA e as linhas vazias.
-- Se a mesma informação estiver repetida com aspas ou "idem" ("), copie o valor da linha de cima.
+Transcreva fielmente cada linha preenchida. Regras:
+- Ignore a coluna ASSINATURA e as linhas totalmente vazias.
+- Se houver aspas ou "idem" ("), copie o valor da linha de cima.
 - Horários em HH:MM (24h). Se só houver a hora, use :00.
-- Quando a escrita corresponder claramente a um nome destas listas, use a grafia da lista; se não corresponder, transcreva como está escrito e marque o campo em "duvidas".
-- Marque em "duvidas" todo campo que você não conseguiu ler com segurança.
+- vinculo = "Hydro" se a coluna HYDRO estiver marcada, "Terceiro" se TERCEIROS estiver marcada, senão null.
+- Quando a escrita corresponder claramente a um nome destas listas, use a grafia da lista; se não corresponder, transcreva como está escrito e coloque o nome do campo em "duvidas".
+- Coloque em "duvidas" todo campo que você não conseguiu ler com segurança (use os nomes: ${CAMPOS.slice(1, -1).join(", ")}).
 - Não invente dados: campo em branco = null.
+
+Responda somente com JSON: {"data": "DD/MM/AAAA"|null, "numero_carro": string|null, "linhas": [{"linha": n, "motorista": ..., "origem": ..., "destino": ..., "hora_solicitada": ..., "hora_chegada": ..., "gerencia": ..., "vinculo": ..., "nome_cliente": ..., "duvidas": [...]}]}
 
 Motoristas cadastrados: ${ctx.motoristas.join("; ")}
 Veículos: ${ctx.veiculos.join("; ")}
@@ -99,42 +121,79 @@ Gerências mais usadas: ${ctx.gerencias.join("; ")}
 Locais mais usados: ${ctx.locais.join("; ")}`;
 }
 
-async function lerPagina(b64: string, mime: string, texto: string) {
+// ---------- Google Gemini (gratuito) ----------
+async function lerGemini(b64: string, mime: string, texto: string) {
+  const modelos = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"].filter(Boolean))] as string[];
+  let ultimo = "";
+  for (const modelo of modelos) {
+    let comEsquema = true;
+    for (let t = 1; t <= 4; t++) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": GEMINI!, "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: texto }] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json", ...(comEsquema ? { responseSchema: ESQUEMA_GEMINI } : {}) },
+        }),
+      });
+      const corpo = await r.text();
+      if (r.ok) {
+        try {
+          const j = JSON.parse(corpo);
+          const txt = (j.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
+          const limpo = txt.replace(/^```(?:json)?\s*|\s*```$/g, "");
+          return JSON.parse(limpo);
+        } catch (_) { ultimo = "Resposta do Gemini em formato inesperado."; await espera(1000); continue; }
+      }
+      ultimo = `Gemini ${r.status} (${modelo}): ${corpo.slice(0, 250)}`;
+      if (r.status === 404) break;                                   // modelo indisponível → próximo
+      if (r.status === 400 && comEsquema) { comEsquema = false; continue; } // tenta sem esquema
+      if (r.status === 401 || r.status === 403) throw new Error("Chave GEMINI_API_KEY inválida ou sem permissão.");
+      if (r.status === 429 || r.status >= 500) {
+        const seg = Number(corpo.match(/"retryDelay":\s*"(\d+)/)?.[1] || 0);
+        if (r.status === 429 && /per day|PerDay|RPD/i.test(corpo)) break; // cota do dia acabou → próximo modelo
+        await espera(Math.min(60, Math.max(seg, 5 * t)) * 1000);
+        continue;
+      }
+      break;
+    }
+  }
+  throw new Error(ultimo.includes("429") ? "Limite gratuito do Gemini atingido. Tente de novo em alguns minutos (ou amanhã, se for o limite diário)." : ultimo);
+}
+
+// ---------- Claude (pago, opcional) ----------
+async function lerClaude(b64: string, mime: string, texto: string) {
   const bloco = mime === "application/pdf"
-    ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } }
+    ? { type: "document", source: { type: "base64", media_type: mime, data: b64 } }
     : { type: "image", source: { type: "base64", media_type: mime, data: b64 } };
-  let ultimoErro = "";
-  for (let tentativa = 1; tentativa <= 3; tentativa++) {
+  let ultimo = "";
+  for (let t = 1; t <= 3; t++) {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
-      headers: {
-        "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
+      headers: { "x-api-key": ANTHROPIC!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
-        model: Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5",
-        max_tokens: 8000,
-        tools: [FERRAMENTA],
-        tool_choice: { type: "tool", name: FERRAMENTA.name },
+        model: Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5", max_tokens: 8000,
+        tools: [FERRAMENTA_CLAUDE], tool_choice: { type: "tool", name: FERRAMENTA_CLAUDE.name },
         messages: [{ role: "user", content: [bloco, { type: "text", text: texto }] }],
       }),
     });
     if (r.ok) {
-      const resp = await r.json();
-      const uso = resp.content?.find((c: { type: string }) => c.type === "tool_use");
+      const uso = (await r.json()).content?.find((c: { type: string }) => c.type === "tool_use");
       if (uso?.input) return uso.input;
-      ultimoErro = "A leitura não retornou dados.";
+      ultimo = "A leitura não retornou dados.";
     } else {
-      ultimoErro = `Claude API ${r.status}: ${(await r.text()).slice(0, 300)}`;
-      if (r.status === 401 || r.status === 400 || r.status === 403) break;
+      ultimo = `Claude API ${r.status}: ${(await r.text()).slice(0, 250)}`;
+      if ([400, 401, 403].includes(r.status)) break;
     }
-    await new Promise((ok) => setTimeout(ok, 1500 * tentativa));
+    await espera(1500 * t);
   }
-  throw new Error(ultimoErro);
+  throw new Error(ultimo);
 }
 
-async function processar(folhaId: string) {
+const lerPagina = (b64: string, mime: string, texto: string) => GEMINI ? lerGemini(b64, mime, texto) : lerClaude(b64, mime, texto);
+
+// ---------- processamento ----------
+async function processar(folhaId: string, inicio: number, t0: number) {
   try {
     const { data: folha, error } = await sb.from("folhas").select("*").eq("id", folhaId).single();
     if (error || !folha) throw new Error("Folha não encontrada.");
@@ -143,31 +202,38 @@ async function processar(folhaId: string) {
     const bytes = new Uint8Array(await arq.data.arrayBuffer());
     const mime = folha.tipo_arquivo || (folha.arquivo_path.endsWith(".pdf") ? "application/pdf" : "image/jpeg");
 
-    // separa o PDF em páginas (cada página é lida separadamente: mais rápido e preciso)
-    const partes: string[] = [];
+    let total = 1;
+    let doc: PDFDocument | null = null;
     if (mime === "application/pdf") {
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      const total = doc.getPageCount();
+      doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      total = doc.getPageCount();
       if (total > MAX_PAGINAS) throw new Error(`O PDF tem ${total} páginas; envie no máximo ${MAX_PAGINAS} por vez.`);
-      for (let i = 0; i < total; i++) {
+    }
+    const paginas: unknown[] = inicio > 0 ? (folha.conteudo?.paginas || []).slice(0, inicio) : [];
+    await sb.from("folhas").update({ paginas: total, conteudo: { paginas } }).eq("id", folhaId);
+    const texto = instrucoes(await contexto());
+
+    for (let i = inicio; i < total; i++) {
+      if (i > inicio && Date.now() - t0 > TEMPO_MAX_MS) {
+        // tempo da execução acabando: continua numa nova chamada
+        await fetch(`${URL_SB}/functions/v1/ler-folha`, {
+          method: "POST",
+          headers: { "content-type": "application/json", apikey: ANON, authorization: `Bearer ${ANON}` },
+          body: JSON.stringify({ folha_id: folhaId, inicio: i }),
+        });
+        return;
+      }
+      let b64: string;
+      if (doc) {
         const um = await PDFDocument.create();
         const [p] = await um.copyPages(doc, [i]);
         um.addPage(p);
-        partes.push(encodeBase64(await um.save()));
-      }
-    } else partes.push(encodeBase64(bytes));
-    await sb.from("folhas").update({ paginas: partes.length }).eq("id", folhaId);
-
-    const texto = prompt(await contexto());
-    const paginas: unknown[] = new Array(partes.length);
-    let prox = 0;
-    await Promise.all(Array.from({ length: Math.min(PARALELO, partes.length) }, async () => {
-      while (prox < partes.length) {
-        const i = prox++;
-        const r = await lerPagina(partes[i], mime, texto);
-        paginas[i] = { pagina: i + 1, ...r };
-      }
-    }));
+        b64 = encodeBase64(await um.save());
+      } else b64 = encodeBase64(bytes);
+      const r = await lerPagina(b64, mime, texto);
+      paginas.push({ pagina: i + 1, data: r.data ?? null, numero_carro: r.numero_carro ?? null, linhas: Array.isArray(r.linhas) ? r.linhas : [] });
+      await sb.from("folhas").update({ conteudo: { paginas } }).eq("id", folhaId); // progresso
+    }
     await sb.from("folhas").update({ status: "Em revisão", erro: null, conteudo: { paginas } }).eq("id", folhaId);
   } catch (e) {
     await sb.from("folhas").update({ status: "Erro", erro: String((e as Error)?.message || e).slice(0, 500) }).eq("id", folhaId);
@@ -177,17 +243,22 @@ async function processar(folhaId: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "Use POST" }, 405);
-  if (!Deno.env.get("ANTHROPIC_API_KEY")) {
-    return json({ erro: "A chave ANTHROPIC_API_KEY ainda não foi configurada no Supabase (Edge Functions → Secrets)." }, 500);
+  if (!GEMINI && !ANTHROPIC) {
+    return json({ erro: "Falta configurar a chave GEMINI_API_KEY no Supabase (Edge Functions → Secrets)." }, 500);
   }
-  let folhaId = "";
-  try { folhaId = (await req.json()).folha_id; } catch { /* corpo inválido */ }
+  let corpo: { folha_id?: string; inicio?: number } = {};
+  try { corpo = await req.json(); } catch { /* corpo inválido */ }
+  const folhaId = corpo.folha_id || "";
+  const inicio = Math.max(0, Number(corpo.inicio) || 0);
   if (!folhaId) return json({ erro: "Informe folha_id." }, 400);
   const { data: folha } = await sb.from("folhas").select("id,status").eq("id", folhaId).single();
   if (!folha) return json({ erro: "Folha não encontrada." }, 404);
-  if (folha.status === "Lendo") return json({ ok: true, status: "Lendo" }, 202);
-  await sb.from("folhas").update({ status: "Lendo", erro: null }).eq("id", folhaId);
-  // continua em segundo plano; o painel acompanha pelo tempo real
-  EdgeRuntime.waitUntil(processar(folhaId));
+  if (inicio === 0) {
+    if (folha.status === "Lendo") return json({ ok: true, status: "Lendo" }, 202);
+    await sb.from("folhas").update({ status: "Lendo", erro: null, conteudo: null }).eq("id", folhaId);
+  } else if (folha.status !== "Lendo") {
+    return json({ ok: false, status: folha.status }, 409);
+  }
+  EdgeRuntime.waitUntil(processar(folhaId, inicio, Date.now()));
   return json({ ok: true, status: "Lendo" }, 202);
 });
