@@ -489,8 +489,8 @@
   }
   function horasTxt(d) {
     const h = x => x ? x.slice(0, 5) : '';
-    if (d.hora) return `<br><small>${h(d.hora)}${d.hora_fim ? '–' + h(d.hora_fim) : ''}${d.hora_destino ? ' → ' + h(d.hora_destino) : ''}</small>`;
-    if (d.hora_fim || d.hora_destino) return `<br><small title="Pegou o passageiro → chegou no destino">${h(d.hora_fim) || '--:--'}${d.hora_destino ? ' → ' + h(d.hora_destino) : ''}</small>`;
+    const dest = d.hora_destino ? ` → ${d.hora_destino_estimada ? '≈' : ''}${h(d.hora_destino)}` : '';
+    if (d.hora || d.hora_fim || d.hora_destino) return `<br><small title="Solicitou – POOL chegou no passageiro → chegada no destino${d.hora_destino_estimada ? ' (estimada pelo tempo médio da rota)' : ''}">${h(d.hora) || '--:--'}${d.hora_fim ? '–' + h(d.hora_fim) : ''}${dest}</small>`;
     return '';
   }
   async function excluirDemandas(ids) {
@@ -675,6 +675,9 @@
           ${S.veiculos.map(v => `<tr><td><b>${esc(v.codigo)}</b></td><td>${esc(v.categoria)}</td><td>${esc([v.placa, v.modelo].filter(Boolean).join(' · '))}</td><td>${num(uso('veiculo_id', v.id))}</td><td>${v.ativo ? 'Ativo' : 'Inativo'}</td>
             ${adm ? `<td><button class="btn claro mini" data-vei="${v.id}">✎</button></td>` : ''}</tr>`).join('')}</tbody></table></div></div>
       </div>
+      <div class="painel"><h3>Tempo médio de viagem por rota ${podeEditar() ? '<label class="btn verde mini" style="cursor:pointer">⬆ Importar planilha de tempos<input type="file" id="tempoArq" accept=".xlsx,.xls" hidden></label>' : ''}</h3>
+        <p class="sub">Usado pelo app do motorista para estimar a hora de chegada no destino. Rotas sem histórico usam a média geral. Importe a planilha "CONTROLE DO ATENDIMENTO POOL" (abas com as colunas ORIGEM, DESTINO e tempo) para atualizar.</p>
+        <div id="temposBox" class="vazio">Carregando…</div></div>
       ${SEM_LOGIN ? '' : `<div class="painel"><h3>Usuários com acesso</h3>
         <div class="aviso">Para dar acesso a alguém: no Supabase, abra <b>Authentication → Users → Add user</b> e cadastre e-mail e senha. A pessoa entra como <b>Editor</b>; aqui você pode mudar o nível.</div>
         <div class="tabela"><table><thead><tr><th>E-mail</th><th>Nome</th><th>Nível</th></tr></thead><tbody>
@@ -682,7 +685,52 @@
           ? `<select data-papel="${p.id}">${['admin', 'editor', 'leitor'].map(r => `<option value="${r}" ${r === p.papel ? 'selected' : ''}>${{ admin: 'Administrador', editor: 'Editor', leitor: 'Somente leitura' }[r]}</option>`).join('')}</select>`
           : esc({ admin: 'Administrador', editor: 'Editor', leitor: 'Somente leitura' }[p.papel])}</td></tr>`).join('')}</tbody></table></div></div>`}`;
   };
+  async function mostrarTempos() {
+    const box = $('#temposBox'); if (!box) return;
+    const { data, error, count } = await sb.from('tempos_rota').select('origem,destino,minutos,viagens', { count: 'exact' }).order('viagens', { ascending: false }).limit(12);
+    if (error) { box.textContent = 'Não foi possível ler os tempos: ' + error.message; return; }
+    const geral = (await sb.from('tempos_rota').select('minutos,viagens').eq('origem', '*').maybeSingle()).data;
+    box.className = '';
+    box.innerHTML = `<p><b>${num(Math.max(0, (count || 0) - (geral ? 1 : 0)))}</b> rotas com tempo · média geral <b>${geral ? String(geral.minutos).replace('.', ',') + ' min' : '—'}</b>${geral ? ` (${num(geral.viagens)} viagens)` : ''}</p>
+      <div class="tabela"><table><thead><tr><th>Rota mais frequente</th><th>Tempo médio</th><th>Viagens</th></tr></thead><tbody>
+      ${(data || []).filter(r => r.origem !== '*').map(r => `<tr><td>${esc(r.origem)} → ${esc(r.destino)}</td><td>${String(r.minutos).replace('.', ',')} min</td><td>${num(r.viagens)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  async function importarTempos(arq) {
+    const chave = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const minutos = v => {
+      if (typeof v === 'number') return v > 0 && v < 1 ? v * 1440 : null;
+      const m = String(v || '').match(/^(\d+):(\d{2})(?::(\d{2}))?$/); return m ? +m[1] * 60 + +m[2] + (+m[3] || 0) / 60 : null;
+    };
+    try {
+      toast('Lendo a planilha…');
+      const wb = XLSX.read(await arq.arrayBuffer(), { type: 'array' });
+      const R = new Map(); let todos = 0, soma = 0, abas = 0;
+      wb.SheetNames.forEach(nome => {
+        const L = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: '' });
+        const hi = L.slice(0, 10).findIndex(r => r.map(chave).includes('ORIGEM') && r.map(chave).includes('DESTINO') && r.map(chave).includes('TEMPO'));
+        if (hi < 0) return;
+        abas++;
+        const H = L[hi].map(chave), io = H.indexOf('ORIGEM'), id = H.indexOf('DESTINO'), it = H.indexOf('TEMPO');
+        L.slice(hi + 1).forEach(r => {
+          const o = chave(r[io]).replace('LABORAT0RIO', 'LABORATORIO'), d = chave(r[id]).replace('LABORAT0RIO', 'LABORATORIO'), t = minutos(r[it]);
+          if (!o || !d || !t || t >= 240) return;
+          const k = o + '|' + d, x = R.get(k) || [0, 0]; x[0] += t; x[1]++; R.set(k, x); todos++; soma += t;
+        });
+      });
+      if (!todos) return toast('Não encontrei abas com as colunas ORIGEM, DESTINO e tempo.', 'erro');
+      const linhas = [...R.entries()].map(([k, [t, n]]) => { const [o, d] = k.split('|'); return { origem: o, destino: d, minutos: Math.round(t / n * 10) / 10, viagens: n, updated_at: new Date().toISOString() }; });
+      linhas.push({ origem: '*', destino: '*', minutos: Math.round(soma / todos * 10) / 10, viagens: todos, updated_at: new Date().toISOString() });
+      if (!confirm(`Encontrei ${num(todos)} viagens com tempo em ${abas} aba(s): ${num(linhas.length - 1)} rotas, média geral ${String(linhas[linhas.length - 1].minutos).replace('.', ',')} min. Atualizar os tempos?`)) return;
+      for (let i = 0; i < linhas.length; i += 500) {
+        const { error } = await sb.from('tempos_rota').upsert(linhas.slice(i, i + 500), { onConflict: 'origem,destino' });
+        if (error) throw error;
+      }
+      toast(`Tempos atualizados: ${num(linhas.length - 1)} rotas.`, 'ok'); mostrarTempos();
+    } catch (e) { erro(e, 'Importar tempos'); }
+  }
   VIEWS.cadastros.ligar = () => {
+    mostrarTempos();
+    $('#tempoArq')?.addEventListener('change', e => { if (e.target.files[0]) importarTempos(e.target.files[0]); e.target.value = ''; });
     $('#novoTipo')?.addEventListener('click', () => formTipo());
     $('#novoVei')?.addEventListener('click', () => formVeiculo());
     $$('[data-tipo]').forEach(b => b.addEventListener('click', () => formTipo(byId('tipos', b.dataset.tipo))));
@@ -767,7 +815,7 @@
     const corpo = `<div class="form">
       <label>Data<input type="date" name="data" value="${esc(d.data)}" required></label>
       <label>Hora solicitou / POOL chegou<span style="display:flex;gap:6px"><input type="time" name="hora" value="${esc((d.hora || '').slice(0, 5))}" style="flex:1"><input type="time" name="hora_fim" value="${esc((d.hora_fim || '').slice(0, 5))}" style="flex:1"></span></label>
-      <label>Hora que chegou no destino<input type="time" name="hora_destino" value="${esc((d.hora_destino || '').slice(0, 5))}"></label>
+      <label>Hora que chegou no destino (≈ estimada no app)<input type="time" name="hora_destino" value="${esc((d.hora_destino || '').slice(0, 5))}"></label>
       <label>Canal${sel('canal', CANAIS.map(c => [c, c]), d.canal)}</label>
       <label>Tipo de demanda${sel('tipo_id', S.tipos.filter(t => t.ativo || t.id === d.tipo_id).map(t => [t.id, t.nome]), d.tipo_id, '— não classificado —')}</label>
       <label>Status${sel('status', STATUS.map(s => [s, s]), d.status)}</label>
@@ -971,7 +1019,7 @@
       <div class="tabela"><table><thead><tr><th>Folha nº</th><th>Data</th><th>Motorista</th><th>Carro</th><th>Viagens</th><th>Horário</th><th></th></tr></thead><tbody>
       ${L.map(g => { const h = hs(g); return `<tr>
         <td><b>Folha ${g.n}</b></td><td>${fmtData(g.data)}</td><td>${esc(nomeMot(g.mot) || '—')}</td><td>${esc(codVei(g.vei) || '—')}</td>
-        <td>${g.v.length}</td><td>${h.length ? h[0].slice(0, 5) + ' – ' + h[h.length - 1].slice(0, 5) : '—'}</td>
+        <td>${new Set(g.v.map(d => d.viagem_id || d.id)).size} <small>(${g.v.length} pass.)</small></td><td>${h.length ? h[0].slice(0, 5) + ' – ' + h[h.length - 1].slice(0, 5) : '—'}</td>
         <td><div class="mini-acoes"><button class="btn verde mini" data-verfolha="${g.n}">Ver viagens</button>
           ${podeEditar() ? `<button class="btn claro mini" data-excapp="${g.n}" title="Excluir esta folha e suas viagens">🗑</button>` : ''}</div></td></tr>`; }).join('')
         || '<tr><td colspan="7" class="vazio">Nenhuma folha lançada pelo app ainda.</td></tr>'}

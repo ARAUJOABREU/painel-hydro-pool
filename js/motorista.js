@@ -49,25 +49,29 @@
   // ditado por voz (Chrome / Android)
   const Reconhecer = window.SpeechRecognition || window.webkitSpeechRecognition;
   // ao falar, o app mostra o que entendeu e sugere o nome parecido já usado, para o motorista confirmar
+  // mostra o que foi entendido e sugere o nome parecido já usado, para o motorista confirmar
+  function conferir(input, dito, falas, lista, deNovo) {
+    let caixa = input.closest('.campo').nextElementSibling;
+    if (!caixa || !caixa.classList.contains('confirma')) { caixa = document.createElement('div'); caixa.className = 'confirma'; input.closest('.campo').after(caixa); }
+    const sug = [...new Set(falas.flatMap(f => parecidos(f, lista || [])))].filter(x => x !== dito).slice(0, 4);
+    caixa.hidden = false;
+    caixa.innerHTML = `<p>Entendi: <b>"${esc(dito)}"</b>${sug.length ? '<br>Você quis dizer:' : ' — não achei parecido no histórico.'}</p>
+      <div class="chips">${sug.map(x => `<button type="button" class="chip sug" data-v="${esc(x)}">✔ ${esc(x)}</button>`).join('')}
+      <button type="button" class="chip" data-v="${esc(dito)}">Manter "${esc(dito)}"</button>
+      ${deNovo ? '<button type="button" class="chip" data-de-novo>🎤 Falar de novo</button>' : ''}</div>`;
+    falarSeLigado(`Entendi ${dito}. ${sug.length ? 'Você quis dizer ' + sug.join(', ou ') + '?' : 'Confirme.'}`);
+    $$('[data-v]', caixa).forEach(b => b.onclick = () => { input.value = b.dataset.v; caixa.hidden = true; input.dispatchEvent(new Event('input')); falarSeLigado(b.dataset.v); });
+    const dn = $('[data-de-novo]', caixa); if (dn) dn.onclick = () => { caixa.hidden = true; deNovo(); };
+  }
   function microfone(btn, input, lista) {
+    if (!btn) return;
     if (!Reconhecer) { btn.remove(); return; }
-    const caixa = document.createElement('div'); caixa.className = 'confirma'; caixa.hidden = true;
-    input.closest('.campo').after(caixa);
     const ouvir = () => {
       const r = new Reconhecer(); r.lang = 'pt-BR'; r.interimResults = false; r.maxAlternatives = 3;
       btn.classList.add('ouvindo'); btn.setAttribute('aria-label', 'Ouvindo… fale agora');
       r.onresult = e => {
         const falas = [...e.results[0]].map(x => x.transcript.replace(/\.$/, '').trim()).filter(Boolean);
-        const dito = falas[0] || '';
-        const sug = [...new Set(falas.flatMap(f => parecidos(f, lista || [])))].slice(0, 4);
-        caixa.hidden = false;
-        caixa.innerHTML = `<p>Entendi: <b>"${esc(dito)}"</b>${sug.length ? '<br>Você quis dizer:' : ''}</p>
-          <div class="chips">${sug.map(x => `<button type="button" class="chip sug" data-v="${esc(x)}">✔ ${esc(x)}</button>`).join('')}
-          <button type="button" class="chip" data-v="${esc(dito)}">Manter "${esc(dito)}"</button>
-          <button type="button" class="chip" data-de-novo>🎤 Falar de novo</button></div>`;
-        falarSeLigado(`Entendi ${dito}. ${sug.length ? 'Você quis dizer ' + sug.join(', ou ') + '?' : 'Confirme.'}`);
-        $$('[data-v]', caixa).forEach(b => b.onclick = () => { input.value = b.dataset.v; caixa.hidden = true; input.dispatchEvent(new Event('input')); falarSeLigado(b.dataset.v); });
-        $('[data-de-novo]', caixa).onclick = () => { caixa.hidden = true; ouvir(); };
+        conferir(input, falas[0] || '', falas, lista, ouvir);
       };
       r.onend = () => { btn.classList.remove('ouvindo'); btn.setAttribute('aria-label', 'Falar'); };
       r.onerror = () => toast('Não consegui ouvir. Tente de novo ou digite.');
@@ -104,11 +108,22 @@
   }
 
   // ---------- dados ----------
+  const chave = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  async function buscarTodos(tabela, campos) {
+    const out = [];
+    for (let i = 0; i < 20000; i += 1000) {
+      const { data, error } = await sb.from(tabela).select(campos).range(i, i + 999);
+      if (error) throw error;
+      out.push(...data); if (data.length < 1000) break;
+    }
+    return out;
+  }
   async function carregarCadastros() {
-    const [m, v, d] = await Promise.all([
+    const [m, v, d, t] = await Promise.all([
       sb.from('motoristas').select('id,nome,foto,ativo').eq('ativo', true).order('nome'),
       sb.from('veiculos').select('id,codigo,ativo').eq('ativo', true).order('codigo'),
-      sb.from('demandas').select('origem,destino,area').eq('canal', 'POOL Interno').order('data', { ascending: false }).limit(3000)
+      sb.from('demandas').select('origem,destino,area').eq('canal', 'POOL Interno').order('data', { ascending: false }).limit(3000),
+      buscarTodos('tempos_rota', 'origem,destino,minutos').catch(() => [])
     ]);
     if (m.error) throw m.error;
     S.motoristas = m.data || []; S.veiculos = v.data || [];
@@ -116,17 +131,39 @@
       const c = new Map(); vals.filter(Boolean).forEach(x => { x = String(x).trim(); c.set(x, (c.get(x) || 0) + 1); });
       return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(x => x[0]);
     };
+    S.tempos = new Map(t.map(r => [r.origem + '|' + r.destino, Number(r.minutos)]));
+    const daPlanilha = [...new Set(t.flatMap(r => [r.origem, r.destino]).filter(x => x !== '*'))];
     S.todosLocais = top((d.data || []).flatMap(x => [x.origem, x.destino]), 400);
+    const ja = new Set(S.todosLocais.map(chave));
+    daPlanilha.forEach(x => { if (!ja.has(chave(x))) { S.todosLocais.push(x); ja.add(chave(x)); } });
     S.todasGerencias = top((d.data || []).map(x => x.area && x.area.toUpperCase()), 200);
     S.locais = S.todosLocais.slice(0, 12); S.gerencias = S.todasGerencias.slice(0, 12);
   }
+  // tempo estimado da rota (planilha CONTROLE DO ATENDIMENTO POOL); sem a rota, usa a média geral
+  function estimar(origem, destino) {
+    const k = chave(origem) + '|' + chave(destino);
+    if (origem && destino && S.tempos.has(k)) return { min: S.tempos.get(k), rota: true };
+    return { min: S.tempos.get('*|*') || 12, rota: false };
+  }
+  const somaMin = (hhmm, min) => {
+    const [h, m] = hhmm.split(':').map(Number); const t = (h * 60 + m + Math.round(min)) % 1440;
+    return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  };
+  const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+
   async function carregarViagens() {
     const { data, error } = await sb.from('demandas').select('*')
       .eq('data', S.dia).eq('motorista_id', S.mot.id).eq('veiculo_id', S.vei.id).eq('origem_registro', 'app')
       .order('folha_linha', { ascending: true });
     if (error) throw error;
-    S.viagens = data || [];
-    S.folha = S.viagens.find(x => x.folha_numero)?.folha_numero || null;
+    const G = new Map();
+    (data || []).forEach(r => {
+      const k = r.viagem_id || r.id;
+      if (!G.has(k)) G.set(k, { key: k, viagem_id: r.viagem_id, linha: r.folha_linha, origem: r.origem, destino: r.destino, hora: r.hora, hora_fim: r.hora_fim, hora_destino: r.hora_destino, rows: [] });
+      G.get(k).rows.push(r);
+    });
+    S.viagens = [...G.values()].sort((a, b) => (a.linha || 0) - (b.linha || 0));
+    S.folha = (data || []).find(x => x.folha_numero)?.folha_numero || null;
   }
 
   // ---------- telas ----------
@@ -201,113 +238,237 @@
     S.dia = hoje(); cabecalho();
     tela.innerHTML = '<div class="vazio">Carregando suas viagens…</div>';
     try { await carregarViagens(); } catch (e) { tela.innerHTML = `<div class="aviso">Sem conexão: ${esc(e.message)}</div><button class="btn" id="denovo">Tentar de novo</button>`; $('#denovo').onclick = telaPrincipal; return; }
+    const h = x => x ? x.slice(0, 5) : '--:--';
+    const nPass = S.viagens.reduce((s, v) => s + v.rows.length, 0);
     tela.innerHTML = `
       <div class="folha"><div>Folha de hoje<br><b>${S.folha ? 'Nº ' + S.folha : 'Nova'}</b></div>
-        <div style="text-align:right">${esc(S.vei.codigo)}<br>${fmtDia(S.dia)}<br>${S.viagens.length} viagem(ns)</div></div>
+        <div style="text-align:right">${esc(S.vei.codigo)}<br>${fmtDia(S.dia)}<br>${S.viagens.length} viagem(ns) · ${nPass} passageiro(s)</div></div>
       <h2>Minhas viagens de hoje</h2>
-      ${S.viagens.length ? S.viagens.map((v, i) => `
-        <div class="card viagem">
-          <span class="n" aria-label="Linha ${v.folha_linha || i + 1}">${v.folha_linha || i + 1}</span>
+      ${S.viagens.length ? S.viagens.map((v, i) => {
+        const ger = [...new Set(v.rows.map(r => r.area).filter(Boolean))].join(', ');
+        const vin = [...new Set(v.rows.map(r => r.vinculo).filter(Boolean))];
+        const nomes = v.rows.map(r => r.solicitante).filter(Boolean);
+        return `<div class="card viagem">
+          <span class="n" aria-label="Linha ${v.linha || i + 1}">${v.linha || i + 1}</span>
           <div class="t"><b>${esc(v.origem || '?')} → ${esc(v.destino || '?')}</b>
-            <small>Pegou passageiro ${v.hora_fim ? v.hora_fim.slice(0, 5) : '--:--'} · Chegou destino ${v.hora_destino ? v.hora_destino.slice(0, 5) : '--:--'}</small>
-            <small>${esc(v.solicitante || 'sem nome')} · ${esc(v.area || 'sem gerência')} ${v.vinculo ? `<span class="tag ${v.vinculo === 'Terceiro' ? 't' : ''}">${esc(v.vinculo)}</span>` : ''}</small></div>
-          <button class="btn claro peq" data-ed="${v.id}" aria-label="Editar viagem ${i + 1}">✎</button>
-        </div>`).join('') : '<div class="card vazio">Nenhuma viagem registrada hoje.<br>Toque em <b>Nova viagem</b> abaixo.</div>'}
+            <small>Solicitou ${h(v.hora)} · POOL chegou ${h(v.hora_fim)} · destino ≈ ${h(v.hora_destino)}</small>
+            <small>👥 ${v.rows.length} passageiro(s) · ${esc(ger || 'sem gerência')} ${vin.map(x => `<span class="tag ${x === 'Terceiro' ? 't' : ''}">${esc(x)}</span>`).join(' ')}</small>
+            ${nomes.length ? `<small>${esc(nomes.join(', '))}</small>` : ''}</div>
+          <button class="btn claro peq" data-ed="${esc(v.key)}" aria-label="Editar viagem ${i + 1}">✎</button>
+        </div>`; }).join('') : '<div class="card vazio">Nenhuma viagem registrada hoje.<br>Toque em <b>Nova viagem</b> abaixo.</div>'}
       <div class="duo" style="margin-top:14px">
         <button class="btn claro" id="trocarCarro">🚐 Trocar carro</button>
         <button class="btn claro" id="sair">👤 Trocar motorista</button>
       </div>`;
     document.body.insertAdjacentHTML('beforeend', '<div class="rodape"><button class="btn" id="nova">＋ Nova viagem</button></div>');
     $('#nova').onclick = () => telaViagem();
-    $$('[data-ed]').forEach(b => b.onclick = () => telaViagem(S.viagens.find(v => v.id === b.dataset.ed)));
+    $$('[data-ed]').forEach(b => b.onclick = () => telaViagem(S.viagens.find(v => v.key === b.dataset.ed)));
     $('#trocarCarro').onclick = () => { S.vei = null; guarda.gravar('vei', null); telaVeiculo(); };
     $('#sair').onclick = () => { S.mot = S.vei = null; guarda.gravar('mot', null); guarda.gravar('vei', null); telaMotorista(); };
     falarSeLigado(`Folha ${S.folha || 'nova'}. ${S.viagens.length} viagens hoje.`);
   }
 
-  function telaViagem(v) {
-    cabecalho();
+  // ---------- formulário da viagem ----------
+  function estadoDe(v) {
     const ult = S.viagens[S.viagens.length - 1];
-    const ini = v || { origem: ult?.destino || '', area: '', vinculo: ult?.vinculo || '' };
+    if (!v) return { origem: ult?.destino || '', destino: '', hora: '', hora_fim: '', iguais: true, ger: '', vin: '', pass: [{ nome: '' }] };
+    const r = v.rows;
+    const iguais = new Set(r.map(x => (x.area || '') + '|' + (x.vinculo || ''))).size <= 1;
+    return {
+      origem: v.origem || '', destino: v.destino || '', hora: (v.hora || '').slice(0, 5), hora_fim: (v.hora_fim || '').slice(0, 5),
+      iguais, ger: r[0]?.area || '', vin: r[0]?.vinculo || '',
+      pass: r.map(x => ({ nome: x.solicitante || '', gerencia: x.area || '', vinculo: x.vinculo || '' }))
+    };
+  }
+
+  function telaViagem(v, F) {
+    cabecalho();
+    F = F || estadoDe(v);
     const campoTxt = (id, rot, val, chips, ph) => `
       <label for="${id}">${rot}</label>
       <div class="campo"><input id="${id}" value="${esc(val || '')}" placeholder="${ph}" autocomplete="off"><button class="mic" type="button" data-mic="${id}" aria-label="Falar">🎤</button></div>
       ${chips.length ? `<div class="chips rolar" data-para="${id}">${chips.map(c => `<button type="button" class="chip">${esc(c)}</button>`).join('')}</div>` : ''}`;
     const campoHora = (id, rot, val) => `
       <label for="${id}">${rot}</label>
-      <div class="campo"><input id="${id}" type="time" value="${val ? val.slice(0, 5) : ''}"><button type="button" class="btn peq" data-agora="${id}">⏱ Agora</button></div>`;
+      <div class="campo"><input id="${id}" type="time" value="${val || ''}"><button type="button" class="btn peq" data-agora="${id}">⏱ Agora</button></div>`;
     tela.innerHTML = `
-      <h2>${v ? `Editar viagem ${v.folha_linha || ''}` : 'Nova viagem'}</h2>
-      <div class="card">
-        ${campoTxt('origem', '1. De onde saiu? (origem)', ini.origem, S.locais, 'Ex.: Portaria')}
-        ${campoTxt('destino', '2. Para onde foi? (destino)', ini.destino, S.locais, 'Ex.: Usina')}
-        ${campoHora('hora_fim', '3. Hora que o POOL chegou no passageiro', ini.hora_fim)}
-        ${campoHora('hora_destino', '4. Hora que chegou no destino', ini.hora_destino)}
-        ${campoTxt('area', '5. Gerência de área', ini.area, S.gerencias, 'Ex.: GEMAN')}
-        <label>6. O passageiro é</label>
-        <div class="duo" role="radiogroup" aria-label="Hydro ou Terceiro">
-          <button type="button" class="chip ${ini.vinculo === 'Hydro' ? 'on' : ''}" data-vin="Hydro" role="radio" aria-checked="${ini.vinculo === 'Hydro'}">HYDRO</button>
-          <button type="button" class="chip ${ini.vinculo === 'Terceiro' ? 'on' : ''}" data-vin="Terceiro" role="radio" aria-checked="${ini.vinculo === 'Terceiro'}">TERCEIRO</button>
+      <h2>${v ? `Editar viagem ${v.linha || ''}` : 'Nova viagem'}</h2>
+      <div class="card ditar">
+        <button type="button" class="btn roxo" id="abrirDitar">🎙 Ditar a viagem inteira</button>
+        <div id="ditarBox" hidden>
+          <p class="dica">Fale tudo de uma vez. Ex.: <i>"Viagem da Usina para a Oficina, solicitou às 10 e 15, cheguei às 10 e 20, 3 passageiros da GEMIN, todos Hydro"</i>. Nomes são opcionais.</p>
+          <textarea id="ditoTxt" rows="4" placeholder="O que você falar aparece aqui. Também dá para digitar ou usar o microfone do teclado."></textarea>
+          <div class="duo"><button type="button" class="btn claro" id="falarDitado">🎤 Falar</button><button type="button" class="btn" id="entenderDitado">✔ Preencher</button></div>
+          <div id="ditoRes"></div>
         </div>
-        ${campoTxt('solicitante', '7. Nome do passageiro', ini.solicitante, [], 'Nome completo')}
       </div>
+      <div class="card">
+        ${campoTxt('origem', '1. De onde saiu? (origem)', F.origem, S.locais, 'Ex.: Usina')}
+        ${campoTxt('destino', '2. Para onde foi? (destino)', F.destino, S.locais, 'Ex.: Oficina')}
+        ${campoHora('hora', '3. Hora que o passageiro solicitou o POOL', F.hora)}
+        ${campoHora('hora_fim', '4. Hora que o POOL chegou no passageiro', F.hora_fim)}
+        <div class="estimativa" id="estim" aria-live="polite"></div>
+      </div>
+      <div class="card" id="passBox"></div>
       ${v ? '<button class="btn perigo" id="apagar">🗑 Apagar esta viagem</button>' : ''}`;
     document.body.insertAdjacentHTML('beforeend', `<div class="rodape duo-r"><button class="btn claro" id="voltar" aria-label="Voltar sem salvar">←</button><button class="btn" id="salvar">✔ Salvar viagem</button></div>`);
-    let vinculo = ini.vinculo || '';
-    const LISTA = { origem: S.todosLocais, destino: S.todosLocais, area: S.todasGerencias, solicitante: [] };
-    $$('[data-mic]').forEach(b => microfone(b, $('#' + b.dataset.mic), LISTA[b.dataset.mic]));
-    $('#area').style.textTransform = 'uppercase';
-    $$('.chips').forEach(c => c.onclick = e => {
+
+    // campos de cima
+    ['origem', 'destino', 'hora', 'hora_fim'].forEach(id => $('#' + id).addEventListener('input', () => { F[id] = $('#' + id).value; mostrarEstimativa(); }));
+    $$('[data-mic]').forEach(b => microfone(b, $('#' + b.dataset.mic), S.todosLocais));
+    $$('.chips[data-para]').forEach(c => c.onclick = e => {
       if (!e.target.classList.contains('chip')) return;
-      $('#' + c.dataset.para).value = e.target.textContent; falarSeLigado(e.target.textContent);
+      const inp = $('#' + c.dataset.para); inp.value = e.target.textContent; inp.dispatchEvent(new Event('input')); falarSeLigado(e.target.textContent);
     });
-    $$('[data-agora]').forEach(b => b.onclick = () => { $('#' + b.dataset.agora).value = agora(); falarSeLigado('Hora ' + agora()); });
-    $$('[data-vin]').forEach(b => b.onclick = () => {
-      vinculo = b.dataset.vin;
-      $$('[data-vin]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
-      falarSeLigado(vinculo);
-    });
+    $$('[data-agora]').forEach(b => b.onclick = () => { const i = $('#' + b.dataset.agora); i.value = agora(); i.dispatchEvent(new Event('input')); falarSeLigado('Hora ' + agora()); });
+    function mostrarEstimativa() {
+      const e = estimar(F.origem, F.destino);
+      const min = String(e.min).replace('.', ',');
+      $('#estim').innerHTML = !F.origem || !F.destino ? 'Informe origem e destino para estimar a chegada no destino.'
+        : `🕒 Chegada no destino (estimada): <b>${F.hora_fim ? somaMin(F.hora_fim, e.min) : '--:--'}</b><br><small>${e.rota ? `A rota ${esc(F.origem)} → ${esc(F.destino)} leva em média ${min} min.` : `Rota sem histórico: usando a média geral de ${min} min.`}</small>`;
+    }
+    mostrarEstimativa();
+
+    // passageiros
+    function pintarPass() {
+      const N = F.pass.length;
+      $('#passBox').innerHTML = `
+        <label>5. Quantos passageiros?</label>
+        <div class="contador"><button type="button" class="btn claro" id="menos" aria-label="Menos um passageiro">−</button><b aria-live="polite">${N}</b><button type="button" class="btn claro" id="mais" aria-label="Mais um passageiro">＋</button></div>
+        ${N > 1 ? `<label>Todos da mesma gerência e mesmo vínculo?</label>
+        <div class="duo"><button type="button" class="chip ${F.iguais ? 'on' : ''}" data-ig="1">Sim, todos iguais</button><button type="button" class="chip ${!F.iguais ? 'on' : ''}" data-ig="0">Não, cada um diferente</button></div>` : ''}
+        ${F.iguais ? `
+          <label for="ger">6. Gerência de área</label>
+          <div class="campo"><input id="ger" value="${esc(F.ger)}" placeholder="Ex.: GEMIN" autocomplete="off" style="text-transform:uppercase"><button class="mic" type="button" data-micg aria-label="Falar">🎤</button></div>
+          <div class="chips rolar" id="chipsGer">${S.gerencias.map(c => `<button type="button" class="chip">${esc(c)}</button>`).join('')}</div>
+          <label>7. ${N > 1 ? 'Os passageiros são' : 'O passageiro é'}</label>
+          <div class="duo" role="radiogroup">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${F.vin === x ? 'on' : ''}" data-vg="${x}" role="radio" aria-checked="${F.vin === x}">${x.toUpperCase()}</button>`).join('')}</div>
+          <label>8. ${N > 1 ? 'Nomes dos passageiros' : 'Nome do passageiro'} <small>(opcional)</small></label>
+          ${F.pass.map((p, i) => `<input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Passageiro ${i + 1} (opcional)" style="margin-bottom:8px">`).join('')}`
+        : F.pass.map((p, i) => `
+          <div class="pass">
+            <b>Passageiro ${i + 1}</b>
+            <input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Nome (opcional)">
+            <input class="gerP" data-i="${i}" value="${esc(p.gerencia)}" placeholder="Gerência (ex.: GEMIN)" list="lGer" style="text-transform:uppercase">
+            <div class="duo">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${p.vinculo === x ? 'on' : ''}" data-vp="${i}" data-v="${x}">${x.toUpperCase()}</button>`).join('')}</div>
+          </div>`).join('') + `<datalist id="lGer">${S.todasGerencias.map(g => `<option value="${esc(g)}">`).join('')}</datalist>`}`;
+      $('#menos').onclick = () => { if (F.pass.length > 1) { F.pass.pop(); pintarPass(); } };
+      $('#mais').onclick = () => { const u = F.pass[F.pass.length - 1] || {}; F.pass.push({ nome: '', gerencia: u.gerencia || F.ger, vinculo: u.vinculo || F.vin }); pintarPass(); };
+      $$('[data-ig]').forEach(b => b.onclick = () => {
+        F.iguais = b.dataset.ig === '1';
+        if (!F.iguais) F.pass.forEach(p => { p.gerencia = p.gerencia || F.ger; p.vinculo = p.vinculo || F.vin; });
+        else { F.ger = F.ger || F.pass[0].gerencia || ''; F.vin = F.vin || F.pass[0].vinculo || ''; }
+        pintarPass();
+      });
+      $$('.nomeP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].nome = i.value; });
+      $$('.gerP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].gerencia = i.value.toUpperCase(); });
+      $$('[data-vp]').forEach(b => b.onclick = () => { F.pass[+b.dataset.vp].vinculo = b.dataset.v; pintarPass(); });
+      if (F.iguais) {
+        $('#ger').oninput = () => { F.ger = $('#ger').value.toUpperCase(); };
+        microfone($('[data-micg]'), $('#ger'), S.todasGerencias);
+        $('#chipsGer').onclick = e => { if (e.target.classList.contains('chip')) { $('#ger').value = e.target.textContent; F.ger = e.target.textContent; falarSeLigado(F.ger); } };
+        $$('[data-vg]').forEach(b => b.onclick = () => { F.vin = b.dataset.vg; pintarPass(); falarSeLigado(F.vin); });
+      }
+    }
+    pintarPass();
+
+    // ditar a viagem inteira
+    $('#abrirDitar').onclick = () => { $('#ditarBox').hidden = !$('#ditarBox').hidden; if (!$('#ditarBox').hidden) $('#ditoTxt').focus(); };
+    let rec = null;
+    $('#falarDitado').onclick = () => {
+      if (!Reconhecer) return toast('Este celular não tem ditado aqui. Use o microfone do teclado.', 4000);
+      if (rec) { rec.stop(); return; }
+      rec = new Reconhecer(); rec.lang = 'pt-BR'; rec.continuous = true; rec.interimResults = true;
+      const base = $('#ditoTxt').value ? $('#ditoTxt').value.trim() + ' ' : '';
+      let finais = '';
+      rec.onresult = e => {
+        let parcial = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) finais += e.results[i][0].transcript + ' '; else parcial += e.results[i][0].transcript;
+        }
+        $('#ditoTxt').value = (base + finais + parcial).trim();
+      };
+      rec.onend = () => { rec = null; $('#falarDitado').textContent = '🎤 Falar'; $('#falarDitado').classList.remove('ouvindo'); };
+      rec.onerror = () => toast('Não consegui ouvir. Tente de novo ou digite.');
+      rec.start(); $('#falarDitado').textContent = '⏹ Parar'; $('#falarDitado').classList.add('ouvindo');
+    };
+    $('#entenderDitado').onclick = async () => {
+      if (rec) rec.stop();
+      const texto = $('#ditoTxt').value.trim();
+      if (texto.length < 5) return toast('Fale ou escreva a viagem primeiro.');
+      const b = $('#entenderDitado'); b.disabled = true; b.textContent = 'Entendendo…';
+      try {
+        const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais, gerencias: S.todasGerencias } });
+        if (error) throw new Error((await error.context?.json?.().catch(() => null))?.erro || error.message);
+        if (data?.erro) throw new Error(data.erro);
+        const r = data.viagem || {};
+        const P = (r.passageiros || []).filter(Boolean);
+        const N = { ...F };
+        if (r.origem) N.origem = r.origem;
+        if (r.destino) N.destino = r.destino;
+        if (r.hora_solicitada) N.hora = r.hora_solicitada.slice(0, 5);
+        if (r.hora_chegada) N.hora_fim = r.hora_chegada.slice(0, 5);
+        if (P.length) {
+          const vin = x => /terc/i.test(x || '') ? 'Terceiro' : /hy|hid/i.test(x || '') ? 'Hydro' : '';
+          N.pass = P.map(p => ({ nome: p.nome || '', gerencia: (p.gerencia || '').toUpperCase(), vinculo: vin(p.vinculo) }));
+          N.iguais = new Set(N.pass.map(p => p.gerencia + '|' + p.vinculo)).size <= 1;
+          N.ger = N.pass[0].gerencia; N.vin = N.pass[0].vinculo;
+        }
+        telaViagem(v, N);
+        $('#ditarBox').hidden = false; $('#ditoTxt').value = texto;
+        const duv = (r.duvidas || []).filter(Boolean);
+        $('#ditoRes').innerHTML = `<div class="confirma"><p>✔ ${esc(r.resumo || 'Viagem preenchida.')}</p>${duv.length ? `<p>⚠ Confira: <b>${esc(duv.join(', '))}</b></p>` : ''}<p class="dica">Confira os campos abaixo antes de salvar.</p></div>`;
+        // nomes de lugar/gerência que não existem no histórico: sugere os parecidos
+        [['origem', S.todosLocais], ['destino', S.todosLocais], ['ger', S.todasGerencias]].forEach(([id, lista]) => {
+          const inp = $('#' + id); if (!inp || !inp.value) return;
+          if (!lista.some(x => chave(x) === chave(inp.value))) conferir(inp, inp.value, [inp.value], lista);
+        });
+        falarSeLigado(r.resumo || 'Viagem preenchida. Confira antes de salvar.');
+      } catch (e) {
+        toast('Não consegui entender agora: ' + (e.message || e), 5000);
+        b.disabled = false; b.textContent = '✔ Preencher';
+      }
+    };
+
     $('#voltar').onclick = telaPrincipal;
     $('#apagar')?.addEventListener('click', async () => {
       if (!confirm('Apagar esta viagem? Não dá para desfazer.')) return;
-      const { error } = await sb.from('demandas').delete().eq('id', v.id);
+      const { error } = await sb.from('demandas').delete().in('id', v.rows.map(r => r.id));
       if (error) return toast('Não foi possível apagar: ' + error.message);
       toast('Viagem apagada.'); telaPrincipal();
     });
     $('#salvar').onclick = async () => {
-      const val = id => $('#' + id).value.trim();
-      const reg = {
-        origem: val('origem') || null, destino: val('destino') || null,
-        hora_fim: val('hora_fim') || null, hora_destino: val('hora_destino') || null,
-        area: val('area') ? val('area').toUpperCase() : null, vinculo: vinculo || null,
-        solicitante: val('solicitante') || null
-      };
-      if (!reg.origem || !reg.destino) { toast('Preencha a origem e o destino.'); $(reg.origem ? '#destino' : '#origem').focus(); return; }
+      if (!F.origem.trim() || !F.destino.trim()) { toast('Preencha a origem e o destino.'); $(F.origem.trim() ? '#destino' : '#origem').focus(); return; }
+      if (!F.hora_fim) { toast('Informe a hora que o POOL chegou no passageiro.'); $('#hora_fim').focus(); return; }
+      const est = estimar(F.origem, F.destino);
       const b = $('#salvar'); b.disabled = true; b.textContent = 'Salvando…';
       try {
-        if (v) {
-          const { error } = await sb.from('demandas').update(reg).eq('id', v.id);
+        if (!S.folha) {
+          const { data, error } = await sb.rpc('proximos_numeros_folha', { qtd: 1 });
           if (error) throw error;
-        } else {
-          if (!S.folha) {
-            const { data, error } = await sb.rpc('proximos_numeros_folha', { qtd: 1 });
-            if (error) throw error;
-            S.folha = Number(data[0]);
-          }
-          const linha = Math.max(0, ...S.viagens.map(x => x.folha_linha || 0)) + 1;
-          const { error } = await sb.from('demandas').insert({
-            ...reg, data: S.dia, canal: 'POOL Interno', status: 'Concluído', atendimento: 'Atendido', prioridade: 'Normal',
-            motorista_id: S.mot.id, veiculo_id: S.vei.id,
-            folha_numero: S.folha, folha_linha: linha, origem_registro: 'app'
-          });
-          if (error) throw error;
+          S.folha = Number(data[0]);
         }
-        toast(v ? 'Viagem atualizada.' : 'Viagem salva! ✔'); telaPrincipal();
+        const linha = v ? v.linha : Math.max(0, ...S.viagens.map(x => x.linha || 0)) + 1;
+        const viagem_id = v?.viagem_id || novoId();
+        const comum = {
+          data: S.dia, canal: 'POOL Interno', status: 'Concluído', atendimento: 'Atendido', prioridade: 'Normal',
+          motorista_id: S.mot.id, veiculo_id: S.vei.id, folha_numero: S.folha, folha_linha: linha, origem_registro: 'app', viagem_id,
+          origem: F.origem.trim(), destino: F.destino.trim(), hora: F.hora || null, hora_fim: F.hora_fim,
+          hora_destino: somaMin(F.hora_fim, est.min), hora_destino_estimada: true
+        };
+        const linhas = F.pass.map(p => ({
+          ...comum, solicitante: p.nome.trim() || null,
+          area: ((F.iguais ? F.ger : p.gerencia) || '').trim().toUpperCase() || null,
+          vinculo: (F.iguais ? F.vin : p.vinculo) || null
+        }));
+        const { error } = await sb.from('demandas').insert(linhas);
+        if (error) throw error;
+        if (v) { const { error: e2 } = await sb.from('demandas').delete().in('id', v.rows.map(r => r.id)); if (e2) throw e2; }
+        toast(v ? 'Viagem atualizada.' : `Viagem salva! ✔ ${linhas.length} passageiro(s)`); telaPrincipal();
       } catch (e) {
         toast('Não salvou: ' + (e.message || e), 5000); b.disabled = false; b.textContent = '✔ Salvar viagem';
       }
     };
-    if (!v) $('#origem').focus();
   }
 
   // ---------- início ----------

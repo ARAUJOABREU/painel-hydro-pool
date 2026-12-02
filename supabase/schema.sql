@@ -301,3 +301,20 @@ grant usage, select on sequence public.folha_numero_seq to service_role;
 
 -- hora em que o POOL chegou no destino (app do motorista)
 alter table public.demandas add column if not exists hora_destino time;
+
+-- ---------- tempo médio por rota (estimativa de chegada no destino) + viagem com vários passageiros ----------
+create table if not exists public.tempos_rota (
+  id bigint generated always as identity primary key,
+  origem text not null, destino text not null,
+  minutos numeric(6,1) not null, viagens int not null default 0,
+  fonte text default 'planilha CONTROLE DO ATENDIMENTO POOL', updated_at timestamptz default now(),
+  unique (origem, destino)
+);
+alter table public.tempos_rota enable row level security;
+drop policy if exists publico_total on public.tempos_rota;
+create policy publico_total on public.tempos_rota for all to anon, authenticated using (true) with check (true);
+grant select, insert, update, delete on public.tempos_rota to anon, authenticated;
+grant all on public.tempos_rota to service_role;
+alter table public.demandas add column if not exists viagem_id uuid;
+alter table public.demandas add column if not exists hora_destino_estimada boolean default false;
+create index if not exists demandas_viagem_idx on public.demandas (viagem_id);
