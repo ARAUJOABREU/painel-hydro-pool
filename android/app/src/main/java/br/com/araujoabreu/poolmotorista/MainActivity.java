@@ -14,6 +14,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -72,7 +73,7 @@ public class MainActivity extends Activity {
                 i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
                 i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Pode falar");
                 try { startActivityForResult(i, PEDIDO_VOZ); }
-                catch (ActivityNotFoundException e) { devolver("window.__vozErro && window.__vozErro(" + JSONArray.quote(id) + ")"); }
+                catch (ActivityNotFoundException e) { devolver("window.__vozErro && window.__vozErro(" + JSONObject.quote(id) + ")"); }
             });
         }
 
@@ -91,7 +92,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
         super.onActivityResult(pedido, resultado, dados);
         if (pedido != PEDIDO_VOZ || vozId == null) return;
-        String id = JSONArray.quote(vozId);
+        String id = JSONObject.quote(vozId);
         vozId = null;
         ArrayList<String> r = (resultado == RESULT_OK && dados != null) ? dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
         if (r == null || r.isEmpty()) devolver("window.__vozErro && window.__vozErro(" + id + ")");
