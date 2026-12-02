@@ -5,6 +5,7 @@
 //
 // Envio (grátis), use UM dos dois:
 //  • Gmail: segredos GMAIL_USUARIO (e-mail) e GMAIL_SENHA_APP (senha de app de 16 letras) → envia para qualquer e-mail
+//  • Brevo: segredos BREVO_API_KEY e BREVO_REMETENTE (e-mail remetente confirmado no Brevo) → envia para qualquer e-mail
 //  • Resend: segredo RESEND_API_KEY → no plano grátis só envia para o e-mail da própria conta
 // Destinatários: painel → Equipe → ✉ Avisos por e-mail (tabela configuracoes, chave avisos_destinatarios).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -14,6 +15,7 @@ import nodemailer from "npm:nodemailer@6.9.16";
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const RESEND = Deno.env.get("RESEND_API_KEY");
 const GMAIL = Deno.env.get("GMAIL_USUARIO"), GMAIL_SENHA = Deno.env.get("GMAIL_SENHA_APP");
+const BREVO = Deno.env.get("BREVO_API_KEY"), BREVO_DE = Deno.env.get("BREVO_REMETENTE");
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
@@ -31,14 +33,22 @@ async function enviar(para: string, assunto: string, html: string) {
     await t.sendMail({ from: `Painel POOL <${GMAIL}>`, to: para, subject: assunto, html });
     return;
   }
-  if (!RESEND) throw new Error("Falta configurar o envio: segredos GMAIL_USUARIO e GMAIL_SENHA_APP (ou RESEND_API_KEY) no Supabase.");
+  if (BREVO && BREVO_DE) {
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST", headers: { "api-key": BREVO, "Content-Type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: "Painel POOL", email: BREVO_DE }, to: [{ email: para }], subject: assunto, htmlContent: html }),
+    });
+    if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return;
+  }
+  if (!RESEND) throw new Error("Falta configurar o envio: segredos do Gmail, do Brevo ou do Resend no Supabase.");
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: `Bearer ${RESEND}`, "Content-Type": "application/json" },
     body: JSON.stringify({ from: Deno.env.get("AVISO_REMETENTE") || "Painel POOL <onboarding@resend.dev>", to: [para], subject: assunto, html }),
   });
   if (!r.ok) {
     const t = await r.text();
-    throw new Error(r.status === 403 ? `O Resend grátis só envia para o e-mail da própria conta (${para} recusado). Use o Gmail para mandar para outras pessoas.` : `Resend ${r.status}: ${t.slice(0, 200)}`);
+    throw new Error(r.status === 403 ? `O Resend grátis só envia para o e-mail da própria conta (${para} recusado). Use o Gmail ou o Brevo para mandar para outras pessoas.` : `Resend ${r.status}: ${t.slice(0, 200)}`);
   }
 }
 
