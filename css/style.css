@@ -405,3 +405,15 @@ html[data-tema=escuro] .side{min-height:100vh}
 .leaflet-tooltip.rotulo-cerca{background:#000a;color:#fff;border:0;box-shadow:none;font-weight:700;font-size:11px;padding:1px 5px}
 .leaflet-tooltip.rotulo-cerca::before{display:none}
 .ficha label.chk{display:inline-flex;flex-direction:row;gap:5px;align-items:center;font-weight:600}
+/* mapa das rotas (visão geral) */
+.mapa-rotas{margin-bottom:16px}
+.mr-wrap{display:grid;grid-template-columns:1fr 280px;gap:12px}
+@media (max-width:1000px){.mr-wrap{grid-template-columns:1fr}}
+#mapaRotas{height:420px;border-radius:10px;overflow:hidden;background:#1d2a33}
+.mr-top h4{margin:0 0 8px;font-size:13px}
+.mr-l{display:grid;grid-template-columns:22px 1fr auto;gap:6px;align-items:center;font-size:12.5px;padding:5px 0;border-bottom:1px dashed var(--linha)}
+.mr-n{width:20px;height:20px;border-radius:50%;background:var(--c-1);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center}
+html[data-tema=escuro] .mr-n{color:#141113}
+.carro-ic{font-size:24px;line-height:30px;text-align:center;filter:drop-shadow(0 2px 3px #000a)}
+.rotulo-calor{background:#000b;color:#fff;border-radius:6px;padding:2px 6px;font-size:11px;font-weight:700;white-space:nowrap;width:auto!important;height:auto!important;margin-left:-30px!important;margin-top:-10px!important}
+.rotulo-calor b{margin-left:5px;color:#ffd166}

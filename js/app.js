@@ -335,6 +335,9 @@
       <div class="heroes">${hero}</div>
       ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
 
+      <div class="painel mapa-rotas"><h3><b class="h3t">🚐 Mapa das rotas</b> <span id="mapaRotasInfo">viagens do filtro atual · linhas mais grossas = rotas mais feitas · manchas = locais com mais movimento</span></h3>
+        <div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div></div>
+
       <h2 class="secao"><i style="background:var(--c-interno)"></i>Atendimentos do POOL Interno <small>atendimento ao público · medido à parte</small></h2>
       <div class="grid g3">
         <div class="painel"><h3>Hydro × Terceiro</h3>${segmentos([['Hydro', P.filter(d => d.vinculo === 'Hydro').length, 'var(--c-interno)'], ['Terceiro', P.filter(d => d.vinculo === 'Terceiro').length, 'var(--c-taxi)'], ['Não informado', P.filter(d => !d.vinculo).length, 'var(--c-outros)']])}
@@ -370,6 +373,7 @@
   };
   VIEWS.geral.ligar = () => {
     ligarFiltros(); ligarBarras();
+    mapaRotas(filtrar()).catch(e => { const m = $('#mapaRotas'); if (m) m.innerHTML = `<div class="vazio">${esc(e.message || e)}</div>`; });
     $$('.hero[data-canal]').forEach(b => b.addEventListener('click', () => { S.f.canal = S.f.canal === b.dataset.canal ? '' : b.dataset.canal; render(true); }));
     $$('[data-vis]').forEach(b => b.addEventListener('click', () => { S.visGeral = b.dataset.vis; try { localStorage.setItem('painel-vis', S.visGeral); } catch { } render(true); }));
     $$('[data-irfonte]').forEach(b => b.addEventListener('click', () => ir(b.dataset.irfonte)));
@@ -922,7 +926,7 @@
           ${S.veiculos.map(v => `<tr><td><b>${esc(v.codigo)}</b></td><td>${esc(v.categoria)}</td><td>${esc([v.placa, v.modelo].filter(Boolean).join(' · '))}</td><td>${num(uso('veiculo_id', v.id))}</td><td>${v.ativo ? 'Ativo' : 'Inativo'}</td>
             ${adm ? `<td><button class="btn claro mini" data-vei="${v.id}">✎</button></td>` : ''}</tr>`).join('')}</tbody></table></div></div>
       </div>
-      <div class="painel"><h3>Locais com cerca (GPS do app) ${podeEditar() ? '<label class="btn verde mini" style="cursor:pointer">⬆ Importar cercas (.json)<input type="file" id="cercaArq" accept=".json" hidden></label>' : ''}</h3>
+      <div class="painel"><h3>Locais com cerca (GPS do app) <button class="btn verde mini" id="irMapaCercas">🗺 Abrir o mapa para criar e conferir cercas</button></h3>
         <p class="sub">O app usa estes locais para preencher a origem pelo GPS e registrar a hora real de chegada no destino. Os sinônimos ajudam o ditado.</p>
         <div id="cercasBox" class="vazio">Carregando…</div></div>
       <div class="painel"><h3>Tempo médio de viagem por rota ${podeEditar() ? '<label class="btn verde mini" style="cursor:pointer">⬆ Importar planilha de tempos<input type="file" id="tempoArq" accept=".xlsx,.xls" hidden></label>' : ''}</h3>
@@ -983,8 +987,8 @@
     const { data, error } = await sb.from('locais').select('*').order('nome');
     if (error) { box.textContent = 'Não foi possível ler os locais: ' + error.message; return; }
     box.className = '';
-    box.innerHTML = `<p><b>${num(data.length)}</b> locais</p><div class="tabela" style="max-height:320px;overflow:auto"><table><thead><tr><th>Local</th><th>Raio</th><th>Sinônimos (ditado)</th><th>Mapa</th></tr></thead><tbody>
-      ${data.map(l => `<tr><td><b>${esc(l.nome)}</b></td><td>${l.raio_m} m</td><td class="quebra"><small>${esc((l.sinonimos || []).join(', '))}</small></td><td><a href="https://www.google.com/maps?q=${l.lat},${l.lng}" target="_blank" rel="noopener">ver ↗</a></td></tr>`).join('')}</tbody></table></div>`;
+    box.innerHTML = `<p><b>${num(data.length)}</b> locais</p><div class="tabela" style="max-height:320px;overflow:auto"><table><thead><tr><th>Local</th><th>Raio</th><th>Sinônimos (ditado)</th><th></th></tr></thead><tbody>
+      ${data.map(l => `<tr><td><b>${esc(l.nome)}</b></td><td>${l.raio_m} m</td><td class="quebra"><small>${esc((l.sinonimos || []).join(', '))}</small></td><td><a href="#locais" data-vermapa="${esc(l.id)}">ver no mapa</a></td></tr>`).join('')}</tbody></table></div>`;
   }
   async function importarCercas(arq) {
     try {
@@ -1000,6 +1004,8 @@
   }
   VIEWS.cadastros.ligar = () => {
     mostrarTempos(); mostrarCercas();
+    $('#irMapaCercas')?.addEventListener('click', () => ir('locais'));
+    $('#cercasBox')?.addEventListener('click', e => { const a = e.target.closest('[data-vermapa]'); if (!a) return; e.preventDefault(); S._focoLocal = a.dataset.vermapa; ir('locais'); });
     $('#cercaArq')?.addEventListener('change', e => { if (e.target.files[0]) importarCercas(e.target.files[0]); e.target.value = ''; });
     $('#tempoArq')?.addEventListener('change', e => { if (e.target.files[0]) importarTempos(e.target.files[0]); e.target.value = ''; });
     $('#novoTipo')?.addEventListener('click', () => formTipo());
@@ -1467,6 +1473,76 @@
     });
     return LF;
   }
+  // ---------- Visão Geral: mapa das rotas mais feitas, manchas de calor e o carro andando ----------
+  let animCarro = null;
+  async function mapaRotas(lista) {
+    const el = $('#mapaRotas'); if (!el) return;
+    const L = await carregarLeaflet();
+    if (!document.body.contains(el)) return;
+    if (animCarro) { cancelAnimationFrame(animCarro); animCarro = null; }
+    const mapa = L.map(el, { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+    camadaSatelite(L, mapa);
+    const rotas = new Map(), mov = new Map(); let comLocal = 0;
+    lista.forEach(d => {
+      const o = localDoNome(d.origem), de = localDoNome(d.destino);
+      if (o) mov.set(o.id, (mov.get(o.id) || 0) + 1);
+      if (de) mov.set(de.id, (mov.get(de.id) || 0) + 1);
+      if (!o || !de || o.id === de.id) return;
+      comLocal++;
+      const k = o.id + '>' + de.id, r = rotas.get(k) || { o, de, n: 0 }; r.n++; rotas.set(k, r);
+    });
+    const R = [...rotas.values()].sort((a, b) => b.n - a.n);
+    const maxR = R[0]?.n || 1, maxM = Math.max(1, ...mov.values());
+    // manchas de calor: cada local com movimento (origem + destino)
+    [...mov.entries()].forEach(([id, n]) => {
+      const l = S.locais.find(x => x.id === id); if (!l) return;
+      const f = Math.sqrt(n / maxM);
+      [1, .6, .3].forEach((k, i) => L.circle([l.lat, l.lng], { radius: (60 + 340 * f) * k, stroke: false, fillColor: i === 2 ? '#ffef5a' : i === 1 ? '#ff9f1c' : '#e63946', fillOpacity: .12 + .18 * f * (i + 1) / 3, interactive: false }).addTo(mapa));
+      if (f > .5) L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'rotulo-calor', html: `${esc(l.nome)}<b>${num(n)}</b>` }), interactive: false }).addTo(mapa);
+    });
+    // rotas: linha curva, grossura pela quantidade
+    const curva = (a, b, s = .18) => { const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[1] - a[1], dy = b[0] - a[0]; const c = [mx - dx * s, my + dy * s]; return Array.from({ length: 21 }, (_, i) => { const t = i / 20; return [(1 - t) ** 2 * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]; }); };
+    const linhas = R.slice(0, 25).reverse().map((r, i, arr) => {
+      const f = r.n / maxR, pts = curva([r.o.lat, r.o.lng], [r.de.lat, r.de.lng]);
+      L.polyline(pts, { color: '#0b1d2a', weight: 3 + 11 * f, opacity: .35, interactive: false }).addTo(mapa);
+      const ln = L.polyline(pts, { color: f > .66 ? '#ff4d4d' : f > .33 ? '#ffa62b' : '#3ad0c8', weight: 1.5 + 9 * f, opacity: .95 }).addTo(mapa);
+      ln.bindTooltip(`${esc(r.o.nome)} → ${esc(r.de.nome)}: ${num(r.n)} viagem(ns)`, { sticky: true });
+      return { r, pts };
+    });
+    // enquadra a área principal (minas e barragem distantes ficam fora do zoom inicial)
+    let pts = [...mov.keys()].map(id => S.locais.find(x => x.id === id)).filter(Boolean).map(l => [l.lat, l.lng]);
+    if (pts.length > 2) { const med = i => [...pts].map(p => p[i]).sort((a, b) => a - b)[Math.floor(pts.length / 2)]; const c = [med(0), med(1)]; const perto = pts.filter(p => distM(p[0], p[1], c[0], c[1]) < 2500); if (perto.length >= 2) pts = perto; }
+    if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.12)); else mapa.setView([-3.2505, -47.735], 15);
+    setTimeout(() => mapa.invalidateSize(), 150);
+    // o carro percorrendo as 5 rotas mais feitas
+    const top = linhas.slice(-5).reverse();
+    if (top.length) {
+      const carro = L.marker(top[0].pts[0], { icon: L.divIcon({ className: 'carro-ic', html: '🚐', iconSize: [30, 30], iconAnchor: [15, 15] }), interactive: false, zIndexOffset: 1000 }).addTo(mapa);
+      let i = 0, t0 = performance.now();
+      const passo = agora => {
+        if (!document.body.contains(el)) { animCarro = null; return; }
+        const P = top[i].pts, dur = 4200, t = Math.max(0, Math.min(1, (agora - t0) / dur)), pos = t * (P.length - 1), k = Math.floor(pos), r = pos - k;
+        const a = P[k], b = P[Math.min(k + 1, P.length - 1)];
+        carro.setLatLng([a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r]);
+        if (t >= 1) { i = (i + 1) % top.length; t0 = agora + 600; }
+        animCarro = requestAnimationFrame(passo);
+      };
+      animCarro = requestAnimationFrame(passo);
+    }
+    $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 8).map((r, i) => `<div class="mr-l"><span class="mr-n">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></div>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
+      <p class="sub">${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados no mapa.` : ''}</p>`;
+  }
+
+  // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
+  function camadaSatelite(L, mapa) {
+    const esri = () => { L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa); };
+    const chave = (S.config?.maptiler_key || '').trim();
+    if (!chave) return esri();
+    let erros = 0;
+    const mt = L.tileLayer(`https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key=${encodeURIComponent(chave)}`, { maxZoom: 21, attribution: '© MapTiler © OpenStreetMap' }).addTo(mapa);
+    mt.on('tileerror', () => { if (++erros === 6) { mapa.removeLayer(mt); esri(); toast('A chave do MapTiler não funcionou aqui; usando o satélite Esri.', 'erro'); } });
+  }
   const distM = (a, b, c, d) => { const R = 6371000, r = x => x * Math.PI / 180, dl = r(c - a), dg = r(d - b); const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
   VIEWS.locais = () => `
     <div class="topo"><div><h1>Locais e cercas</h1><p class="sub">Áreas usadas pelo GPS do app (origem, chegada e passagens) e nomes usados no ditado · clique num local para editar</p></div>
@@ -1482,15 +1558,8 @@
     let L;
     try { L = await carregarLeaflet(); } catch (e) { $('#mapaLocais').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const mapa = L.map('mapaLocais', { zoomControl: true });
-    // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
-    const esri = () => { L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa); };
-    const chaveMapa = (S.config?.maptiler_key || '').trim();
-    if (chaveMapa) {
-      let erros = 0;
-      const mt = L.tileLayer(`https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key=${encodeURIComponent(chaveMapa)}`, { maxZoom: 21, attribution: '© MapTiler © OpenStreetMap' }).addTo(mapa);
-      mt.on('tileerror', () => { if (++erros === 6) { mapa.removeLayer(mt); esri(); toast('A chave do MapTiler não funcionou aqui; usando o satélite Esri.', 'erro'); } });
-    } else esri();
+    camadaSatelite(L, mapa);
+
     const camada = L.layerGroup().addTo(mapa);
     let sel = null, modo = null, desenho = [], temp = null;
     const ativos = () => (S.locais || []).filter(l => l.ativo);
@@ -1555,7 +1624,8 @@
           <label class="chk"><input type="checkbox" id="lfAtivo" ${sel.ativo ? 'checked' : ''}> ativo</label></div>
           ${modo === 'desenho' ? `<div class="aviso">Clique no mapa para marcar os cantos da área (${desenho.length} ponto(s)). Depois clique em <b>Concluir contorno</b>.</div>` : ''}
           <div class="botoes-f"><button type="button" class="btn verde" id="salvarLocal">Salvar local</button><button type="button" class="btn claro" id="cancelaLocal">Cancelar</button></div>` : ''}
-        <p class="sub">📍 ${num(pas.length)} passagem(ns) registradas${perm.length ? ` · permanência média ${dec(perm.reduce((a, p) => a + p.permanencia_s, 0) / perm.length / 60)} min` : ''} · <a href="https://www.google.com/maps?q=${sel.lat},${sel.lng}" target="_blank" rel="noopener">abrir no Google Maps ↗</a></p></div>`;
+        <p class="sub">📍 ${num(pas.length)} passagem(ns) registradas${perm.length ? ` · permanência média ${dec(perm.reduce((a, p) => a + p.permanencia_s, 0) / perm.length / 60)} min` : ''} · <a href="#" id="lfCentro">centralizar no mapa</a></p></div>`;
+      $('#lfCentro')?.addEventListener('click', e => { e.preventDefault(); mapa.flyTo([sel.lat, sel.lng], 18, { duration: .5 }); });
       if (!ed) return;
       $('#lfNome').oninput = e => { sel.nome = e.target.value; sujo(); };
       $('#lfApelido').onkeydown = e => {
@@ -1650,6 +1720,7 @@
       } catch (er) { erro(er, 'Importar locais'); }
     });
     ficha(); pintar(true);
+    if (S._focoLocal) { const id = S._focoLocal; S._focoLocal = null; setTimeout(() => selecionar(id, true), 300); }
     setTimeout(() => mapa.invalidateSize(), 200);
   };
 
