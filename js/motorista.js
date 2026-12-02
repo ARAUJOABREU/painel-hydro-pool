@@ -271,7 +271,11 @@
   setInterval(() => { if (fila().length) sincronizar(); }, 30000);
 
   // ---------- telas ----------
+  // foto e nome de quem está com a sessão aberta (vem do cadastro em Equipe)
+  const fotoMot = () => S.mot?.foto || S.motoristas.find(m => m.id === S.mot?.id)?.foto || null;
   function cabecalho() {
+    const f = S.mot ? fotoMot() : null, el = $('#euFoto');
+    if (el) { el.hidden = !S.mot; el.innerHTML = S.mot ? (f ? `<img src="${esc(f)}" alt="Foto de ${esc(S.mot.nome)}">` : esc(S.mot.nome.split(' ').map(p => p[0]).slice(0, 2).join(''))) : ''; }
     $('#sub').textContent = S.mot ? `${S.mot.nome.split(' ')[0]}${S.vei ? ' · ' + S.vei.codigo : ''} · ${fmtDia(S.dia)}` : 'Controle de Viagem · Serviço POOL';
     $('.rodape')?.remove();
   }
@@ -291,7 +295,7 @@
       if (error) throw error;
       const p = (data || [])[0];
       if (!p) { delete salvos[h]; guarda.gravar('acessos', salvos); return null; }
-      salvos[h] = { id: p.id, nome: p.nome, funcao: p.funcao }; guarda.gravar('acessos', salvos); // permite entrar sem internet depois
+      salvos[h] = { id: p.id, nome: p.nome, funcao: p.funcao, foto: p.foto || null }; guarda.gravar('acessos', salvos); // permite entrar sem internet depois
       return p;
     } catch (e) {
       if (salvos[h]) return salvos[h];
@@ -315,7 +319,7 @@
       try {
         const p = await entrar(mat);
         if (!p) { $('#msgEntrar').innerHTML = '⚠ Matrícula não encontrada. Confira com a coordenação (cadastro em Equipe).'; falarSeLigado('Matrícula não encontrada'); mat = ''; pinta(); return; }
-        S.mot = { id: p.id, nome: p.nome, funcao: p.funcao || '' }; guarda.gravar('mot', S.mot);
+        S.mot = { id: p.id, nome: p.nome, funcao: p.funcao || '', foto: p.foto || null }; guarda.gravar('mot', S.mot);
         toast(`Olá, ${p.nome.split(' ')[0]}!`); telaVeiculo();
       } catch (e) { $('#msgEntrar').textContent = '⚠ ' + e.message; mat = ''; pinta(); }
     };
@@ -376,6 +380,8 @@
     const h = x => x ? x.slice(0, 5) : '--:--';
     const nPass = S.viagens.reduce((s, v) => s + v.rows.length, 0);
     tela.innerHTML = `
+      <div class="sessao">${fotoMot() ? `<img src="${esc(fotoMot())}" alt="">` : `<span class="av">${esc(S.mot.nome.split(' ').map(p => p[0]).slice(0, 2).join(''))}</span>`}
+        <div><small>Sessão aberta de</small><b>${esc(S.mot.nome)}</b><small>${esc(S.mot.funcao || '')}</small></div></div>
       <div class="folha"><div>Folha de hoje<br><b>${S.folha ? 'Nº ' + S.folha : (S.viagens.length ? 'nº ao enviar' : 'Nova')}</b></div>
         <div style="text-align:right">${esc(S.vei.codigo)}<br>${fmtDia(S.dia)}<br>${S.viagens.length} viagem(ns) · ${nPass} passageiro(s)</div></div>
       <h2>Minhas viagens de hoje</h2>

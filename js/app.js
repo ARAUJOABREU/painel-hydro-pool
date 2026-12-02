@@ -752,8 +752,8 @@
     }).join('');
     const email = S.config?.email_avisos;
     return `<div class="topo"><div><h1>Equipe do processo</h1><p class="sub">Cadastro dos colaboradores do POOL · ${ativos.length} ativos</p></div>
-      <div class="acoes">${ehAdmin() ? '<button class="btn claro" id="cfgAviso">✉ Aviso por e-mail</button><button class="btn verde" id="novoMot">＋ Novo colaborador</button>' : ''}</div></div>
-      <div class="painel venc-painel"><h3>Vencimentos <span>CNH, liberações e treinamentos · aviso por e-mail 30 dias antes${email ? ' para ' + esc(email) : ' (configure o e-mail)'}</span></h3>
+      <div class="acoes">${ehAdmin() ? '<button class="btn claro" id="cfgAviso">✉ Avisos por e-mail</button><button class="btn verde" id="novoMot">＋ Novo colaborador</button>' : ''}</div></div>
+      <div class="painel venc-painel"><h3>Vencimentos <span>CNH, liberações e treinamentos · aviso por e-mail${destinatarios().length ? ' para ' + esc(destinatarios().map(d => `${d.funcao ? d.funcao + ' ' : ''}(${d.dias}d)`).join(', ')) : ' (configure os destinatários)'}</span></h3>
         ${alertas.length ? `<div class="cards"><div class="card c4"><small>Vencidos</small><b>${vencidos}</b><em>precisam ser refeitos</em></div><div class="card c5"><small>Vencem em até 30 dias</small><b>${alertas.length - vencidos}</b><em>programar a realização</em></div></div>
         <div class="tabela"><table><thead><tr><th>Colaborador</th><th>Item</th><th>Realizado em</th><th>Vence em</th><th>Situação</th><th></th></tr></thead><tbody>
         ${alertas.map(a => `<tr><td>${esc(a.m.nome)}</td><td>${esc(a.nome)}</td><td>${fmtData(a.realizado) || '—'}</td><td>${fmtData(a.vence)}</td><td>${chipVenc(a.vence)}</td><td>${ehAdmin() ? `<button class="btn claro mini" data-mot="${a.m.id}">✎</button>` : ''}</td></tr>`).join('')}
@@ -765,33 +765,67 @@
     $('#cfgAviso')?.addEventListener('click', configurarAviso);
     $$('[data-mot]').forEach(b => b.addEventListener('click', () => formMotorista(byId('motoristas', b.dataset.mot))));
   };
+  // destinatários dos avisos: cada um com a sua antecedência (ex.: técnico de segurança 30 dias, preposto 7 dias)
+  function destinatarios() {
+    try { const d = JSON.parse(S.config?.avisos_destinatarios || '[]'); if (d.length) return d; } catch { }
+    return (S.config?.email_avisos || '').split(/[;,\s]+/).filter(Boolean).map(email => ({ email, funcao: '', dias: 30, no_vencimento: true }));
+  }
+  const emailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+  async function checarAvisos(teste) {
+    const r = await fetch(`${CFG.SUPABASE_URL}/functions/v1/avisar-vencimentos${teste ? '?teste=1' : ''}`, { method: 'POST', headers: { apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json' }, body: '{}' });
+    return r.json();
+  }
   function configurarAviso() {
-    modal('Aviso de vencimentos por e-mail', `<div class="form">
-      <label class="full">E-mail que recebe os avisos<input type="email" name="email" value="${esc(S.config?.email_avisos || '')}" placeholder="seu.email@empresa.com"></label>
-      <div class="full aviso">Todo dia de manhã o sistema confere CNH, liberações e treinamentos. Manda um e-mail quando um item fica a <b>30 dias</b> do vencimento, de novo a <b>7 dias</b> e no dia em que <b>vence</b>.</div>
-      <div class="full"><button type="button" class="btn claro" id="testeAviso">✉ Salvar e enviar e-mail de teste agora</button> <span id="testeRes" class="sub"></span></div></div>`, {
-      salvar: async m => {
-        const email = $('[name=email]', m).value.trim();
-        if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('E-mail inválido.', 'erro'); return false; }
-        const { error } = await sb.from('configuracoes').upsert({ chave: 'email_avisos', valor: email || null, updated_at: new Date().toISOString() });
-        if (error) { erro(error, 'Salvar e-mail'); return false; }
-        S.config = { ...S.config, email_avisos: email }; toast('E-mail salvo.', 'ok'); render();
-      }
+    const D = destinatarios().map(d => ({ ...d }));
+    if (!D.length) D.push({ email: '', funcao: 'Técnico de segurança', dias: 30, no_vencimento: true }, { email: '', funcao: 'Preposto', dias: 7, no_vencimento: true });
+    const md = modal('Avisos de vencimento por e-mail', `<div class="form">
+      <div class="full aviso">Todo dia às 8h (e logo depois de salvar um colaborador) o sistema confere CNH, liberações e treinamentos.
+        Cada pessoa abaixo recebe <b>uma vez</b> quando o item entra na antecedência dela e, se marcado, de novo <b>no dia do vencimento</b>.</div>
+      <div class="full" id="destBox"></div>
+      <div class="full"><button type="button" class="btn claro" id="maisDest">＋ Adicionar destinatário</button></div>
+      <div class="full"><button type="button" class="btn verde" id="testeAviso">✉ Salvar e enviar e-mail de teste agora</button><div id="testeRes" class="sub" style="margin-top:6px"></div></div></div>`, {
+      salvar: async () => { const ok = await salvarDest(); if (!ok) return false; toast('Destinatários salvos.', 'ok'); render(); checarAvisos(false).catch(() => { }); }
     });
-    $('#testeAviso').addEventListener('click', async () => {
-      const email = $('#modal [name=email]').value.trim(), res = $('#testeRes');
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Digite um e-mail válido.', 'erro');
+    const ler = () => $$('#destBox .dest-l', md).forEach((l, i) => Object.assign(D[i], {
+      email: $('[data-d=email]', l).value.trim(), funcao: $('[data-d=funcao]', l).value.trim(),
+      dias: +$('[data-d=dias]', l).value || 0, no_vencimento: $('[data-d=venc]', l).checked
+    }));
+    const pinta = () => {
+      $('#destBox', md).innerHTML = `<div class="dest-cab"><span>E-mail</span><span>Função</span><span>Avisar com</span><span>No vencimento</span><span></span></div>` +
+        D.map((d, i) => `<div class="dest-l">
+          <input data-d="email" type="email" value="${esc(d.email)}" placeholder="nome@empresa.com">
+          <input data-d="funcao" value="${esc(d.funcao || '')}" placeholder="Ex.: Preposto" list="lFuncAv">
+          <span class="dias-in"><input data-d="dias" type="number" min="0" max="365" value="${d.dias}"> dias antes</span>
+          <label class="chk"><input data-d="venc" type="checkbox" ${d.no_vencimento ? 'checked' : ''}> sim</label>
+          <button type="button" class="btn claro mini" data-dx="${i}" title="Remover">✕</button></div>`).join('') +
+        '<datalist id="lFuncAv"><option value="Técnico de segurança"><option value="Preposto"><option value="Coordenação"><option value="Supervisor"></datalist>';
+      $$('[data-dx]', md).forEach(b => b.addEventListener('click', () => { ler(); D.splice(+b.dataset.dx, 1); pinta(); }));
+    };
+    pinta();
+    $('#maisDest', md).addEventListener('click', () => { ler(); D.push({ email: '', funcao: '', dias: 30, no_vencimento: true }); pinta(); });
+    async function salvarDest() {
+      ler();
+      const lista = D.filter(d => d.email);
+      const ruim = lista.find(d => !emailOk(d.email));
+      if (ruim) { toast(`E-mail inválido: ${ruim.email}`, 'erro'); return false; }
+      const valor = JSON.stringify(lista);
+      const { error } = await sb.from('configuracoes').upsert([{ chave: 'avisos_destinatarios', valor, updated_at: new Date().toISOString() }, { chave: 'email_avisos', valor: lista.map(d => d.email).join(', ') || null, updated_at: new Date().toISOString() }]);
+      if (error) { erro(error, 'Salvar destinatários'); return false; }
+      S.config = { ...S.config, avisos_destinatarios: valor, email_avisos: lista.map(d => d.email).join(', ') };
+      return true;
+    }
+    $('#testeAviso', md).addEventListener('click', async () => {
+      const res = $('#testeRes', md);
+      if (!(await salvarDest())) return;
+      if (!D.some(d => d.email)) return toast('Cadastre ao menos um e-mail.', 'erro');
       res.textContent = 'Enviando…';
       try {
-        const up = await sb.from('configuracoes').upsert({ chave: 'email_avisos', valor: email, updated_at: new Date().toISOString() });
-        if (up.error) throw up.error;
-        S.config = { ...S.config, email_avisos: email };
-        const r = await fetch(`${CFG.SUPABASE_URL}/functions/v1/avisar-vencimentos?teste=1`, { method: 'POST', headers: { apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json' }, body: '{}' });
-        const j = await r.json();
-        res.textContent = j.ok ? `✔ E-mail enviado para ${email}. Confira a caixa de entrada (e o spam).` : '⚠ ' + (j.motivo || 'não foi possível enviar');
+        const j = await checarAvisos(true);
+        res.innerHTML = j.resultado ? Object.entries(j.resultado).map(([e, v]) => `${v.startsWith('erro') ? '⚠' : '✔'} <b>${esc(e)}</b>: ${esc(v.replace(/^erro: /, ''))}`).join('<br>') : '⚠ ' + esc(j.motivo || 'não foi possível enviar');
       } catch (e) { res.textContent = '⚠ ' + (e.message || e); }
     });
   }
+
 
   // ---------- Cadastros ----------
   VIEWS.cadastros = () => {
@@ -1066,6 +1100,7 @@
           }
         } catch (e) { erro(e, 'Salvar treinamentos'); return false; }
         toast('Colaborador salvo.', 'ok'); render();
+        checarAvisos(false).catch(() => { }); // se algo entrou no prazo de aviso, já manda o e-mail
       }
     });
     $('#fotoArq', md).addEventListener('change', async e => {

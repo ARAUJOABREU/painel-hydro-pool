@@ -281,3 +281,9 @@ select.inl[data-campo=veiculo_id]{max-width:100px}
 .tr-l input{padding:7px 8px;border:1px solid #cfc4bb;border-radius:6px;font-size:12px;width:100%}
 .tr-st{grid-column:1/-1;margin-top:-2px}
 #tempoPool{color:#43807A;font-weight:700}
+.dest-cab,.dest-l{display:grid;grid-template-columns:2fr 1.4fr 1.1fr .8fr auto;gap:6px;align-items:center}
+.dest-cab{font-size:11px;font-weight:800;color:#6f6268;margin-bottom:4px}
+.dest-l{margin-bottom:6px}
+.dest-l input[type=email],.dest-l input[data-d=funcao]{padding:7px 8px;border:1px solid #cfc4bb;border-radius:6px;font-size:12px;width:100%}
+.dias-in{font-size:11px;white-space:nowrap}.dias-in input{width:52px;padding:6px;border:1px solid #cfc4bb;border-radius:6px}
+.chk{flex-direction:row!important;gap:4px;font-size:11px;align-items:center}
