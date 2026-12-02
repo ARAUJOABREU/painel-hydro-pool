@@ -13,6 +13,19 @@
     :root{--roxo:#4A3041;--verde:#43807A;--tijolo:#B95946;--fundo:#F6F1EC;--card:#fff;--txt:#2b2026;--suave:#6f6268;--borda:#d9cec6;--fs:18px}
     body.contraste{--roxo:#000;--verde:#005a2b;--tijolo:#a00000;--fundo:#fff;--card:#fff;--txt:#000;--suave:#000;--borda:#000}
     body.contraste input,body.contraste .chip,body.contraste .card{border-width:3px}
+    body.escuro{--roxo:#2b2128;--verde:#2f8f7e;--tijolo:#d0634d;--fundo:#141113;--card:#1d191c;--txt:#ece6e9;--suave:#a79da3;--borda:#3d363a;color-scheme:dark}
+    body.escuro input,body.escuro select,body.escuro textarea,body.escuro .chip,body.escuro .pessoa,body.escuro .mic,body.escuro .teclado button,body.escuro .caixas span{background:#211c1f;color:var(--txt)}
+    body.escuro .btn.claro{background:#2c2629;color:var(--txt)}
+    body.escuro .chip.on{background:#6b4f62;border-color:#6b4f62;color:#fff}
+    body.escuro .chip.sug{background:var(--verde);color:#fff}
+    body.escuro .folha{background:#2b2128}
+    body.escuro .estimativa{background:#132a27;border-color:#1f4a44}
+    body.escuro .confirma,body.escuro .aviso{background:#2b2615;border-color:#6b5a1f;color:#f0e2bd}
+    body.escuro .rede.ok{background:#132a27;color:#8fe0d4}body.escuro .rede.pend{background:#2b2615;color:#f0d68a}body.escuro .rede.off{background:#3a1d18;color:#f3b3a6}
+    body.escuro .pass.falta{background:#2b2615;border-color:#6b5a1f}
+    body.escuro .tag{background:#123a35;color:#8fe0d4}body.escuro .tag.t{background:#3a1d18;color:#f3b3a6}
+    body.escuro .viagem .n{background:#6b4f62}
+    body.escuro #toast{background:#ece6e9;color:#141113}
     *{box-sizing:border-box}
     html{font-size:var(--fs)}
     body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:var(--txt);line-height:1.35;padding-bottom:110px}
@@ -112,7 +125,7 @@
     <div class="ac" role="toolbar" aria-label="Acessibilidade">
       <button id="aMenos" aria-label="Diminuir letra">A−</button>
       <button id="aMais" aria-label="Aumentar letra">A+</button>
-      <button id="aCont" aria-label="Alto contraste" aria-pressed="false">◐</button>
+      <button id="aCont" aria-label="Trocar tema">☀</button>
       <button id="aFalar" aria-label="Ler a tela em voz alta">🔊</button>
     </div>
   </header>
@@ -120,8 +133,8 @@
   <main id="tela" aria-live="polite"></main>
   <div id="toast" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js?v=202612021730"></script>
-  <script src="js/ditado.js?v=202612021730"></script>
-  <script src="js/motorista.js?v=202612021730"></script>
+  <script src="js/config.js?v=202612021845"></script>
+  <script src="js/ditado.js?v=202612021845"></script>
+  <script src="js/motorista.js?v=202612021845"></script>
 </body>
 </html>

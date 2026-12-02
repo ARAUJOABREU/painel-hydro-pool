@@ -349,3 +349,7 @@ alter table public.avisos_enviados enable row level security; grant all on publi
 create extension if not exists pg_cron; create extension if not exists pg_net;
 select cron.schedule('avisar-vencimentos', '7 11 * * *',
   $$ select net.http_post(url := 'https://rjecimutcmnegnmvdzpj.supabase.co/functions/v1/avisar-vencimentos', headers := '{"Content-Type":"application/json"}'::jsonb, body := '{}'::jsonb) $$);
+
+-- motorista/veículo distribuídos pela proporção nos registros antigos (marcados para conferência)
+alter table public.demandas add column if not exists motorista_estimado boolean default false;
+alter table public.demandas add column if not exists veiculo_estimado boolean default false;

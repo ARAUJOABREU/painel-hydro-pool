@@ -23,16 +23,19 @@
   };
 
   // ---------- acessibilidade ----------
-  let fs = guarda.ler('fs', 18), contraste = guarda.ler('contraste', false), voz = guarda.ler('voz', false);
+  let fs = guarda.ler('fs', 18), tema = guarda.ler('tema', guarda.ler('contraste', false) ? 'contraste' : 'claro'), voz = guarda.ler('voz', false);
+  const TEMAS = { claro: '☀', escuro: '☾', contraste: '◐' }, NOME_TEMA = { claro: 'claro', escuro: 'escuro', contraste: 'alto contraste' };
   const aplicarA11y = () => {
     document.documentElement.style.setProperty('--fs', fs + 'px');
-    document.body.classList.toggle('contraste', contraste);
-    $('#aCont').setAttribute('aria-pressed', contraste);
+    document.body.classList.toggle('contraste', tema === 'contraste');
+    document.body.classList.toggle('escuro', tema === 'escuro');
+    $('#aCont').textContent = TEMAS[tema]; $('#aCont').setAttribute('aria-label', `Tema ${NOME_TEMA[tema]} (toque para trocar)`);
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', tema === 'escuro' ? '#0e0b0d' : tema === 'contraste' ? '#000000' : '#4A3041');
     $('#aFalar').style.background = voz ? '#43807A' : '';
   };
   $('#aMais').onclick = () => { fs = Math.min(30, fs + 2); guarda.gravar('fs', fs); aplicarA11y(); };
   $('#aMenos').onclick = () => { fs = Math.max(14, fs - 2); guarda.gravar('fs', fs); aplicarA11y(); };
-  $('#aCont').onclick = () => { contraste = !contraste; guarda.gravar('contraste', contraste); aplicarA11y(); };
+  $('#aCont').onclick = () => { tema = { claro: 'escuro', escuro: 'contraste', contraste: 'claro' }[tema]; guarda.gravar('tema', tema); aplicarA11y(); toast('Tema ' + NOME_TEMA[tema]); };
   $('#aFalar').onclick = () => {
     voz = !voz; guarda.gravar('voz', voz); aplicarA11y();
     if (voz) falar('Leitura em voz alta ligada. ' + tela.innerText.slice(0, 600)); else if (window.AndroidVoz) AndroidVoz.calar(); else window.speechSynthesis?.cancel();

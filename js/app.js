@@ -87,6 +87,19 @@
     return out;
   }
 
+  // ---------- aparência: claro (padrão), escuro e alto contraste ----------
+  function aplicarTema(t) {
+    document.documentElement.dataset.tema = t;
+    try { localStorage.setItem('painel-tema', t); } catch { }
+    $$('.temas [data-tema]').forEach(b => b.classList.toggle('on', b.dataset.tema === t));
+  }
+  $$('.temas [data-tema]').forEach(b => b.addEventListener('click', () => aplicarTema(b.dataset.tema)));
+  aplicarTema(document.documentElement.dataset.tema || 'claro');
+  // dica ao passar o mouse nos gráficos
+  const dica = document.createElement('div'); dica.className = 'dica-g'; dica.hidden = true; document.body.appendChild(dica);
+  document.addEventListener('mouseover', e => { const t = e.target.closest?.('[data-tip]'); if (!t) { dica.hidden = true; return; } dica.textContent = t.dataset.tip; dica.hidden = false; });
+  document.addEventListener('mousemove', e => { if (dica.hidden) return; const w = dica.offsetWidth; dica.style.left = Math.min(innerWidth - w - 8, e.clientX + 14) + 'px'; dica.style.top = (e.clientY + 16) + 'px'; });
+
   async function carregar() {
     $('#main').innerHTML = '<div class="carregando"><div><div class="spin"></div>Carregando dados…</div></div>';
     const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config] = await Promise.all([
@@ -159,6 +172,11 @@
     return [...new Set(lista.map(x => mesDe(x[campo])).filter(Boolean))].sort().reverse();
   }
   // de onde veio o lançamento: folha digitalizada, app do motorista ou planilha/painel
+  // quem atendeu, sem deixar "não informado": táxi é empresa externa; pendentes ainda não foram atribuídos
+  const rotMot = d => d.motorista_id ? d.motorista_id : d.canal === 'Táxi Externo' ? '__taxi' : ['Rejeitado', 'Cancelado'].includes(d.status) ? '__nao' : '__aguarda';
+  const rotVei = d => d.veiculo_id ? codVei(d.veiculo_id) : d.canal === 'Táxi Externo' ? 'Táxi (empresa externa)' : ['Rejeitado', 'Cancelado'].includes(d.status) ? 'Não realizada' : 'Aguardando atribuição';
+  const nomeRotMot = k => ({ __taxi: 'Táxi (empresa externa)', __nao: 'Não realizada', __aguarda: 'Aguardando atribuição' }[k] || nomeMot(k) || '—');
+  const COR_CANAL = { 'POOL Interno': 'var(--c-interno)', 'Extra POOL': 'var(--c-extra)', 'Táxi Externo': 'var(--c-taxi)' };
   const fonteDe = d => d.origem_registro === 'app' ? 'app' : (d.origem_registro === 'folha' || d.folha_id) ? 'folha' : 'outros';
   const FONTES = { folha: '📄 Folha digitalizada', app: '📱 App do POOL', outros: '🗂 Planilha / painel' };
   function filtrar(lista = S.demandas, f = S.f) {
@@ -225,11 +243,37 @@
     lista.forEach(x => { const k = chave(x); m.set(k, (m.get(k) || 0) + 1); });
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }
-  function barras(dados, { cor = '#43807A', cores = null, filtro = null, rotulo = k => k, valor = v => num(v) } = {}) {
+  function barras(dados, { cor = 'var(--c-1)', cores = null, filtro = null, rotulo = k => k, valor = v => num(v), total = null, limite = 12 } = {}) {
     if (!dados.length) return '<div class="vazio">Sem registros para o filtro.</div>';
     const max = Math.max(...dados.map(d => d[1])) || 1;
-    return `<div class="bars">${dados.map(([k, v]) => `<div class="bar" ${filtro ? `data-filtro="${filtro}" data-valor="${esc(k ?? '')}"` : ''} title="${esc(rotulo(k))}: ${valor(v)}">
-      <span>${esc(rotulo(k))}</span><i><b style="width:${(v / max * 100).toFixed(1)}%;background:${cores ? cores(k) : cor}"></b></i><strong>${valor(v)}</strong></div>`).join('')}</div>`;
+    const soma = total ?? dados.reduce((a, d) => a + d[1], 0);
+    let lista = dados;
+    if (dados.length > limite) { const resto = dados.slice(limite - 1); lista = [...dados.slice(0, limite - 1), ['__outros', resto.reduce((a, d) => a + d[1], 0), resto.length]]; }
+    return `<div class="bars">${lista.map(([k, v, n]) => { const r = k === '__outros' ? `Outros (${n})` : rotulo(k); const pc = soma ? v / soma * 100 : 0; return `<div class="bar ${filtro && k !== '__outros' ? 'clicavel' : ''}" ${filtro && k !== '__outros' ? `data-filtro="${filtro}" data-valor="${esc(k ?? '')}"` : ''} data-tip="${esc(r)}: ${valor(v)} (${pc.toFixed(1).replace('.', ',')}%)">
+      <span class="bar-r">${esc(r)}</span><strong>${valor(v)} <small>${pc >= 1 ? Math.round(pc) : pc.toFixed(1).replace('.', ',')}%</small></strong><i><b style="width:${Math.max(1.5, v / max * 100).toFixed(1)}%;background:${k === '__outros' ? 'var(--c-outros)' : cores ? cores(k) : cor}"></b></i></div>`; }).join('')}</div>`;
+  }
+  // colunas mensais de UM canal (cada canal tem sua própria escala)
+  function colunasCanal(lista, cor, meses) {
+    const c = new Map(); lista.forEach(d => { const m = mesDe(d.data); c.set(m, (c.get(m) || 0) + 1); });
+    const vals = meses.map(m => c.get(m) || 0), max = Math.max(...vals, 1);
+    const W = 100 / meses.length, ult = vals.length - 1, iMax = vals.indexOf(Math.max(...vals));
+    return `<div class="mini-col">${meses.map((m, i) => `<div class="mc" data-tip="${fmtMes(m)}: ${num(vals[i])}">
+        <small class="mv">${i === iMax || i === ult ? num(vals[i]) : ''}</small>
+        <b style="height:${vals[i] ? Math.max(3, vals[i] / max * 100) : 0}%;background:${cor}"></b>
+        <small class="mm">${(ult - i) % Math.ceil(meses.length / 6) === 0 ? fmtMes(m).replace('/20', '/') : ''}</small></div>`).join('')}</div>`;
+  }
+  function sparkline(vals, cor) {
+    if (vals.length < 2) return '';
+    const max = Math.max(...vals, 1), w = 120, h = 34, pts = vals.map((v, i) => [i / (vals.length - 1) * w, h - 3 - v / max * (h - 6)]);
+    const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('');
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}L${w},${h}L0,${h}Z" fill="${cor}" opacity=".12"/><path d="${d}" fill="none" stroke="${cor}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/><circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="3" fill="${cor}"/></svg>`;
+  }
+  // barra segmentada (partes de um todo) com legenda
+  function segmentos(partes) {
+    const tot = partes.reduce((a, p) => a + p[1], 0);
+    if (!tot) return '<div class="vazio">Sem registros.</div>';
+    return `<div class="seg-barra">${partes.filter(p => p[1]).map(([r, v, cor]) => `<i style="flex:${v};background:${cor}" data-tip="${esc(r)}: ${num(v)} (${(v / tot * 100).toFixed(1).replace('.', ',')}%)"></i>`).join('')}</div>
+      <div class="legenda">${partes.map(([r, v, cor]) => `<span><i style="background:${cor}"></i>${esc(r)} <b>${num(v)}</b> <small>${tot ? Math.round(v / tot * 100) : 0}%</small></span>`).join('')}</div>`;
   }
   function colunasMes(lista) {
     const dados = contar(lista, d => mesDe(d.data)).sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-14);
@@ -241,7 +285,7 @@
     $$('[data-filtro]').forEach(b => b.addEventListener('click', () => {
       const f = b.dataset.filtro, v = b.dataset.valor;
       if (f === 'tipo') S.f.tipo = v || '__sem';
-      else if (f === 'motorista') S.f.motorista = v || '__sem';
+      else if (f === 'motorista') S.f.motorista = v.startsWith('__') ? '__sem' : v || '__sem';
       else S.f[f] = v;
       S.page = 0; ir('demandas');
     }));
@@ -255,42 +299,76 @@
   // ---------- Visão geral ----------
   VIEWS.geral = () => {
     const L = filtrar();
-    const abertos = L.filter(d => ABERTOS.includes(d.status));
-    const ok = L.filter(d => ['Aprovado', 'Concluído'].includes(d.status)).length;
-    const rej = L.filter(d => ['Rejeitado', 'Cancelado'].includes(d.status)).length;
-    const decididos = ok + rej;
-    const semMot = abertos.filter(d => !d.motorista_id).length;
-    const semTipo = L.filter(d => !d.tipo_id).length;
+    const per = S.f.dia ? fmtData(S.f.dia) : S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes);
+    // meses para as tendências: últimos 12 meses com dado (ignora filtro de mês/dia, respeita os demais)
+    const baseTend = filtrar(S.demandas, { ...S.f, mes: 'todos', dia: '' });
+    const meses = (() => { const ms = [...new Set(baseTend.map(d => mesDe(d.data)).filter(Boolean))].sort(); if (!ms.length) return []; const fim = ms[ms.length - 1]; const out = []; let [a, m] = fim.split('-').map(Number); for (let i = 0; i < 12; i++) { out.unshift(`${a}-${String(m).padStart(2, '0')}`); if (--m === 0) { m = 12; a--; } } return out; })();
+    const porMes = (lista, m) => lista.filter(d => mesDe(d.data) === m).length;
+    // cartões de cada canal (cada um é uma medida diferente)
+    const hero = CANAIS.map(c => {
+      const Lc = L.filter(d => d.canal === c), T = baseTend.filter(d => d.canal === c);
+      const serie = meses.map(m => porMes(T, m));
+      const unidade = c === 'POOL Interno' ? 'atendimentos' : 'demandas';
+      const ok = Lc.filter(d => ['Aprovado', 'Concluído'].includes(d.status)).length;
+      return `<button type="button" class="hero ${S.f.canal === c ? 'ativo' : ''}" data-canal="${esc(c)}" style="--cor:${COR_CANAL[c]}" title="Clique para filtrar este canal">
+        <span class="hero-t"><i></i>${c}</span><b>${num(Lc.length)}</b><small>${unidade} · ${per}</small>
+        ${sparkline(serie, COR_CANAL[c])}<em>${c === 'POOL Interno' ? `${num(new Set(Lc.map(d => d.viagem_id || d.id)).size)} viagens · ${num(Lc.filter(d => d.vinculo === 'Hydro').length)} Hydro / ${num(Lc.filter(d => d.vinculo === 'Terceiro').length)} Terceiro` : `${num(ok)} atendidas · ${num(Lc.filter(d => ABERTOS.includes(d.status)).length)} em aberto`}</em></button>`;
+    }).join('');
+    // Demandas (Extra POOL + Táxi Externo): classificadas por tipo
+    const D = L.filter(d => d.canal !== 'POOL Interno');
+    const abertos = D.filter(d => ABERTOS.includes(d.status));
+    const ok = D.filter(d => ['Aprovado', 'Concluído'].includes(d.status)).length, rej = D.filter(d => ['Rejeitado', 'Cancelado'].includes(d.status)).length;
+    const semTipo = D.filter(d => !d.tipo_id).length;
+    // Atendimentos do POOL Interno (público)
+    const P = L.filter(d => d.canal === 'POOL Interno');
     const H = S.horas.filter(h => S.f.dia ? h.data === S.f.dia : (S.f.mes === 'todos' || mesDe(h.data) === S.f.mes));
     const totH = H.reduce((s, h) => s + Number(h.horas || 0), 0);
-    const corTipo = id => tipoDe(id)?.cor || '#bbb';
+    const corTipo = id => tipoDe(id)?.cor || 'var(--c-outros)';
+    const corStatus = { Pendente: 'var(--s-aviso)', 'Em tratamento': 'var(--c-extra)', 'Em andamento': 'var(--c-extra)', Aprovado: 'var(--s-ok)', Concluído: 'var(--s-ok)', Rejeitado: 'var(--s-ruim)', Cancelado: 'var(--s-ruim)' };
+    const estimados = L.filter(d => d.motorista_estimado || d.veiculo_estimado).length;
     return `
-      <div class="topo"><div><h1>Visão Geral</h1><p class="sub">Indicadores consolidados de todas as demandas · atualizado em tempo real</p></div>
+      <div class="topo"><div><h1>Visão Geral</h1><p class="sub">Indicadores de cada canal · atualizado em tempo real</p></div>
         <div class="seg seg-vis" role="group" aria-label="Folha e app">${[['juntos', 'Folha + App juntos'], ['separados', 'Folha e App separados']].map(([k, t]) => `<button type="button" class="seg-b ${(S.visGeral || 'juntos') === k ? 'on' : ''}" data-vis="${k}">${t}</button>`).join('')}</div></div>
       ${barraFiltros()}
+      <div class="heroes">${hero}</div>
       ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
+
+      <h2 class="secao"><i style="background:var(--c-interno)"></i>Atendimentos do POOL Interno <small>atendimento ao público · medido à parte</small></h2>
+      <div class="grid g3">
+        <div class="painel"><h3>Hydro × Terceiro</h3>${segmentos([['Hydro', P.filter(d => d.vinculo === 'Hydro').length, 'var(--c-interno)'], ['Terceiro', P.filter(d => d.vinculo === 'Terceiro').length, 'var(--c-taxi)'], ['Não informado', P.filter(d => !d.vinculo).length, 'var(--c-outros)']])}
+          <h3 style="margin-top:16px">Por origem do lançamento</h3>${segmentos([['Folha', P.filter(d => fonteDe(d) === 'folha').length, 'var(--c-extra)'], ['App', P.filter(d => fonteDe(d) === 'app').length, 'var(--c-interno)'], ['Planilha / painel', P.filter(d => fonteDe(d) === 'outros').length, 'var(--c-outros)']])}</div>
+        <div class="painel"><h3>Por gerência / área <span>clique para filtrar</span></h3>${barras(contar(P, d => d.area || d.gerencia || 'Não informada'), { cor: 'var(--c-interno)', filtro: 'gerencia', limite: 10 })}</div>
+        <div class="painel"><h3>Rotas mais feitas</h3>${barras(contar(P, d => [d.origem, d.destino].filter(Boolean).join(' → ') || '—'), { cor: 'var(--c-interno)', limite: 10 })}</div>
+      </div>
+
+      <h2 class="secao"><i style="background:var(--c-extra)"></i>Demandas · Extra POOL e Táxi Externo <small>solicitações classificadas por tipo</small></h2>
       <div class="cards">
-        <div class="card"><small>Demandas</small><b>${num(L.length)}</b><em>${S.f.dia ? fmtData(S.f.dia) : S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes)}</em></div>
-        <div class="card c5"><small>Em aberto</small><b>${num(abertos.length)}</b><em>${num(semMot)} sem motorista</em></div>
-        <div class="card c3"><small>Atendidas (aprovadas / concluídas)</small><b>${num(ok)}</b><em>${decididos ? num(ok / decididos * 100) + '% de aprovação' : '—'}</em></div>
-        <div class="card c4"><small>Rejeitadas / canceladas</small><b>${num(rej)}</b><em>${decididos ? num(rej / decididos * 100) + '% das decididas' : '—'}</em></div>
+        <div class="card"><small>Demandas</small><b>${num(D.length)}</b><em>${per}</em></div>
+        <div class="card c5"><small>Em aberto</small><b>${num(abertos.length)}</b><em>aguardando tratamento</em></div>
+        <div class="card c3"><small>Atendidas</small><b>${num(ok)}</b><em>${ok + rej ? num(ok / (ok + rej) * 100) + '% de aprovação' : '—'}</em></div>
+        <div class="card c4"><small>Rejeitadas / canceladas</small><b>${num(rej)}</b><em>${ok + rej ? num(rej / (ok + rej) * 100) + '% das decididas' : '—'}</em></div>
         <div class="card c2"><small>Horas extras</small><b>${num(totH, 1)}h</b><em>${H.length} registros</em></div>
-        <div class="card"><small>Sem classificação</small><b>${num(semTipo)}</b><em>clique em "Tipo" para classificar</em></div>
+        ${semTipo ? `<div class="card"><small>Sem classificação</small><b>${num(semTipo)}</b><em>defina o tipo em Demandas</em></div>` : ''}
       </div>
       <div class="grid g3">
-        <div class="painel"><h3>Por tipo de demanda <span>clique para filtrar</span></h3>${barras(contar(L, d => d.tipo_id || ''), { cores: corTipo, filtro: 'tipo', rotulo: k => tipoDe(k)?.nome || 'Não classificado' })}</div>
-        <div class="painel"><h3>Por canal</h3>${barras(contar(L, d => d.canal), { cor: '#4A3041', filtro: 'canal' })}</div>
-        <div class="painel"><h3>Por status</h3>${barras(contar(L, d => d.status), { cor: '#B95946', filtro: 'status' })}</div>
+        <div class="painel"><h3>Por tipo de demanda <span>clique para filtrar</span></h3>${barras(contar(D, d => d.tipo_id || ''), { cores: corTipo, filtro: 'tipo', rotulo: k => tipoDe(k)?.nome || 'Não classificado' })}</div>
+        <div class="painel"><h3>Situação</h3>${segmentos(contar(D, d => d.status).map(([k, v]) => [k, v, corStatus[k] || 'var(--c-outros)']))}
+          <h3 style="margin-top:16px">Por canal</h3>${segmentos(['Extra POOL', 'Táxi Externo'].map(c => [c, D.filter(d => d.canal === c).length, COR_CANAL[c]]))}</div>
+        <div class="painel"><h3>Por gerência solicitante</h3>${barras(contar(D, d => d.gerencia || d.area || 'Não informada'), { cor: 'var(--c-extra)', filtro: 'gerencia', limite: 10 })}</div>
       </div>
-      <div class="grid g3">
-        <div class="painel"><h3>Por gerência / área</h3>${barras(contar(L, d => d.gerencia || d.area || 'Não informada'), { cor: '#43807A', filtro: 'gerencia' })}</div>
-        <div class="painel"><h3>Por motorista</h3>${barras(contar(L, d => d.motorista_id || ''), { cor: '#B95946', filtro: 'motorista', rotulo: k => nomeMot(k) || 'Sem motorista' })}</div>
-        <div class="painel"><h3>Por veículo</h3>${barras(contar(L, d => codVei(d.veiculo_id) || 'Não informado'), { cor: '#4A3041' })}</div>
+
+      <h2 class="secao"><i style="background:var(--c-taxi)"></i>Equipe e frota <small>todos os canais${estimados ? ` · ${num(estimados)} registros antigos com motorista/veículo distribuído pela proporção` : ''}</small></h2>
+      <div class="grid g2">
+        <div class="painel"><h3>Por motorista <span>clique para filtrar</span></h3>${barras(contar(L, rotMot), { cores: k => k.startsWith('__') ? 'var(--c-outros)' : 'var(--c-1)', filtro: 'motorista', rotulo: nomeRotMot })}</div>
+        <div class="painel"><h3>Por veículo</h3>${barras(contar(L, rotVei), { cores: k => /Táxi|Aguardando|Não realizada/.test(k) ? 'var(--c-outros)' : 'var(--c-1)' })}</div>
       </div>
-      <div class="painel"><h3>Evolução mensal <span>últimos 14 meses do filtro</span></h3>${colunasMes(L)}</div>`;
+
+      <h2 class="secao"><i style="background:var(--c-1)"></i>Evolução mensal <small>últimos 12 meses · cada canal na sua escala</small></h2>
+      <div class="grid g3">${CANAIS.map(c => `<div class="painel"><h3><b class="h3t"><i class="pt" style="background:${COR_CANAL[c]}"></i>${c}</b> <span>${c === 'POOL Interno' ? 'atendimentos' : 'demandas'} por mês</span></h3>${meses.length ? colunasCanal(baseTend.filter(d => d.canal === c), COR_CANAL[c], meses) : '<div class="vazio">Sem registros.</div>'}</div>`).join('')}</div>`;
   };
   VIEWS.geral.ligar = () => {
     ligarFiltros(); ligarBarras();
+    $$('.hero[data-canal]').forEach(b => b.addEventListener('click', () => { S.f.canal = S.f.canal === b.dataset.canal ? '' : b.dataset.canal; render(true); }));
     $$('[data-vis]').forEach(b => b.addEventListener('click', () => { S.visGeral = b.dataset.vis; try { localStorage.setItem('painel-vis', S.visGeral); } catch { } render(true); }));
     $$('[data-irfonte]').forEach(b => b.addEventListener('click', () => ir(b.dataset.irfonte)));
   };
@@ -402,7 +480,7 @@
       ${ed ? `<td class="sel"><input type="checkbox" class="marca" ${S.sel.has(d.id) ? 'checked' : ''}></td>` : ''}
       <td>${fmtData(d.data)}${horasTxt(d)}${d.folha_numero ? `<br><small class="folha-ref">${d.folha_id ? `<a href="${esc(urlArquivo(byId('folhas', d.folha_id)))}" target="_blank" rel="noopener" title="Ver folha digitalizada">📄</a>` : (d.origem_registro === 'app' ? '📱' : '📄')} Folha ${d.folha_numero}${d.folha_linha ? ' · L' + d.folha_linha : ''}</small>` : ''}</td>
       <td>${esc(d.canal)}</td>
-      <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : '<span class="tag">Não classificado</span>'}</td>
+      <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : d.canal === 'POOL Interno' ? '<span class="tag tag-pub">Atendimento ao público</span>' : '<span class="tag">Não classificado</span>'}</td>
       <td>${esc(d.gerencia || d.area || '')}</td>
       <td class="quebra">${esc(traj)}${d.solicitante ? `<br><small>👤 ${esc(d.solicitante)}${d.vinculo ? ' · ' + d.vinculo : ''}</small>` : ''}</td>
       <td>${ed && ehSolicitacao(d) ? `<select class="inl ${d.motorista_id ? '' : 'vazio-sel'}" data-campo="motorista_id" title="Motorista que atendeu"><option value="">— sem motorista —</option>${S.motoristas.filter(m => m.ativo || m.id === d.motorista_id).map(m => `<option value="${m.id}" ${m.id === d.motorista_id ? 'selected' : ''}>${esc(primeiroNome(m.nome))}</option>`).join('')}</select>`
@@ -1004,6 +1082,12 @@
       salvar: async m => {
         const v = lerForm(m);
         if (!v.data) { toast('Informe a data.', 'erro'); return false; }
+        // daqui para frente, atendimento do POOL realizado sempre com motorista e veículo
+        if (['POOL Interno', 'Extra POOL'].includes(v.canal) && ['Concluído', 'Aprovado'].includes(v.status) && (!v.motorista_id || !v.veiculo_id)) {
+          toast(`Informe o ${!v.motorista_id ? 'motorista' : 'veículo'}: atendimento do POOL realizado precisa de motorista e veículo.`, 'erro'); return false;
+        }
+        if (v.motorista_id && v.motorista_id !== d.motorista_id) v.motorista_estimado = false;
+        if (v.veiculo_id && v.veiculo_id !== d.veiculo_id) v.veiculo_estimado = false;
         if (v.gerencia) v.gerencia = v.gerencia.toUpperCase();
         v.avaliacao = v.avaliacao ? +v.avaliacao : null;
         if (v.area) v.area = v.area.toUpperCase();
@@ -1518,9 +1602,11 @@
       if (!data && p.linhas?.length) problemas.push(`Página ${p.pagina || pi + 1}: informe a data da folha.`);
       const vc = normVeic(p.numero_carro);
       const vei = vc ? S.veiculos.find(v => v.codigo === vc)?.id || null : null;
+      if (p.linhas?.length && !vei) problemas.push(`Página ${p.pagina || pi + 1}: escolha um carro cadastrado no "Número do carro".`);
       (p.linhas || []).forEach(l => {
         if (![l.motorista, l.origem, l.destino, l.nome_cliente, l.hora_solicitada].some(Boolean)) return;
         const mot = casarMotorista(l.motorista || '');
+        if (!mot.id) problemas.push(`Página ${p.pagina || pi + 1}, linha ${l.linha || '?'}: escolha o motorista.`);
         const obs = [];
         if (mot.aviso) obs.push(`Motorista na folha: ${mot.aviso}`);
         if (vc && !vei) obs.push(`Carro na folha: ${vc}`);

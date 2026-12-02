@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
+<script>try{document.documentElement.dataset.tema=localStorage.getItem('painel-tema')||'claro'}catch(e){}</script>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Painel HYDRO · POOL de Transportes</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%234A3041'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>H</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=202612021730">
+  <link rel="stylesheet" href="css/style.css?v=202612021845">
 </head>
 <body>
   <!-- Login -->
@@ -46,6 +47,9 @@
         <a data-view="contrato">🛡️ Contrato e Segurança</a>
         <a href="motorista.html" target="_blank" rel="noopener">↗ Abrir app do motorista</a>
       </nav>
+      <div class="temas" role="group" aria-label="Aparência">
+        <button type="button" data-tema="claro" title="Tema claro">Claro</button><button type="button" data-tema="escuro" title="Tema escuro">Escuro</button><button type="button" data-tema="contraste" title="Alto contraste">Contraste</button>
+      </div>
       <div class="rodape">
         <b id="usuarioNome">—</b>
         <span id="usuarioPapel"></span>
@@ -61,7 +65,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="js/config.js?v=202612021730"></script>
-  <script src="js/app.js?v=202612021730"></script>
+  <script src="js/config.js?v=202612021845"></script>
+  <script src="js/app.js?v=202612021845"></script>
 </body>
 </html>
