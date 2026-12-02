@@ -136,7 +136,9 @@
     S.todosLocais = top((d.data || []).flatMap(x => [x.origem, x.destino]), 400);
     const ja = new Set(S.todosLocais.map(chave));
     daPlanilha.forEach(x => { if (!ja.has(chave(x))) { S.todosLocais.push(x); ja.add(chave(x)); } });
-    S.todasGerencias = top((d.data || []).map(x => x.area && x.area.toUpperCase()), 200);
+    // gerências pré-definidas primeiro (lista oficial), depois as que aparecem no histórico
+    const oficiais = (window.Ditado?.GERENCIAS || []);
+    S.todasGerencias = [...new Set([...oficiais, ...top((d.data || []).map(x => x.area && x.area.toUpperCase()), 200)])];
     S.locais = S.todosLocais.slice(0, 12); S.gerencias = S.todasGerencias.slice(0, 12);
   }
   // tempo estimado da rota (planilha CONTROLE DO ATENDIMENTO POOL); sem a rota, usa a média geral
@@ -271,13 +273,10 @@
   // ---------- formulário da viagem ----------
   function estadoDe(v) {
     const ult = S.viagens[S.viagens.length - 1];
-    if (!v) return { origem: ult?.destino || '', destino: '', hora: '', hora_fim: '', iguais: true, ger: '', vin: '', pass: [{ nome: '' }] };
-    const r = v.rows;
-    const iguais = new Set(r.map(x => (x.area || '') + '|' + (x.vinculo || ''))).size <= 1;
+    if (!v) return { origem: ult?.destino || '', destino: '', hora: '', hora_fim: '', pass: [{ nome: '', gerencia: '', vinculo: '' }] };
     return {
       origem: v.origem || '', destino: v.destino || '', hora: (v.hora || '').slice(0, 5), hora_fim: (v.hora_fim || '').slice(0, 5),
-      iguais, ger: r[0]?.area || '', vin: r[0]?.vinculo || '',
-      pass: r.map(x => ({ nome: x.solicitante || '', gerencia: x.area || '', vinculo: x.vinculo || '' }))
+      pass: v.rows.map(x => ({ nome: x.solicitante || '', gerencia: x.area || '', vinculo: x.vinculo || '' }))
     };
   }
 
@@ -331,46 +330,37 @@
     }
     mostrarEstimativa();
 
-    // passageiros
+    // passageiros: cada um com nome (opcional), gerência e Hydro/Terceiro (obrigatórios)
+    const TOP = S.todasGerencias.slice(0, 12);
+    const RESTO = [...S.todasGerencias.slice(12)].sort();
+    const selGer = (i, val) => {
+      const fora = val && !S.todasGerencias.includes(val);
+      return `<select class="gerP" data-i="${i}" aria-label="Gerência do passageiro ${i + 1}">
+        <option value="">Escolha a gerência…</option>
+        ${fora ? `<option value="${esc(val)}" selected>${esc(val)} (não cadastrada)</option>` : ''}
+        <optgroup label="Mais usadas">${TOP.map(g => `<option ${g === val ? 'selected' : ''}>${esc(g)}</option>`).join('')}</optgroup>
+        <optgroup label="Todas (A–Z)">${RESTO.map(g => `<option ${g === val ? 'selected' : ''}>${esc(g)}</option>`).join('')}</optgroup>
+      </select>`;
+    };
     function pintarPass() {
       const N = F.pass.length;
       $('#passBox').innerHTML = `
         <label>5. Quantos passageiros?</label>
         <div class="contador"><button type="button" class="btn claro" id="menos" aria-label="Menos um passageiro">−</button><b aria-live="polite">${N}</b><button type="button" class="btn claro" id="mais" aria-label="Mais um passageiro">＋</button></div>
-        ${N > 1 ? `<label>Todos da mesma gerência e mesmo vínculo?</label>
-        <div class="duo"><button type="button" class="chip ${F.iguais ? 'on' : ''}" data-ig="1">Sim, todos iguais</button><button type="button" class="chip ${!F.iguais ? 'on' : ''}" data-ig="0">Não, cada um diferente</button></div>` : ''}
-        ${F.iguais ? `
-          <label for="ger">6. Gerência de área</label>
-          <div class="campo"><input id="ger" value="${esc(F.ger)}" placeholder="Ex.: GEMIN" autocomplete="off" style="text-transform:uppercase"><button class="mic" type="button" data-micg aria-label="Falar">🎤</button></div>
-          <div class="chips rolar" id="chipsGer">${S.gerencias.map(c => `<button type="button" class="chip">${esc(c)}</button>`).join('')}</div>
-          <label>7. ${N > 1 ? 'Os passageiros são' : 'O passageiro é'}</label>
-          <div class="duo" role="radiogroup">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${F.vin === x ? 'on' : ''}" data-vg="${x}" role="radio" aria-checked="${F.vin === x}">${x.toUpperCase()}</button>`).join('')}</div>
-          <label>8. ${N > 1 ? 'Nomes dos passageiros' : 'Nome do passageiro'} <small>(opcional)</small></label>
-          ${F.pass.map((p, i) => `<input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Passageiro ${i + 1} (opcional)" style="margin-bottom:8px">`).join('')}`
-        : F.pass.map((p, i) => `
-          <div class="pass">
+        ${N > 1 ? '<button type="button" class="btn claro" id="copiar">⇩ Copiar gerência e vínculo do passageiro 1 para todos</button>' : ''}
+        ${F.pass.map((p, i) => `
+          <div class="pass ${!p.gerencia || !p.vinculo ? 'falta' : ''}">
             <b>Passageiro ${i + 1}</b>
-            <input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Nome (opcional)">
-            <input class="gerP" data-i="${i}" value="${esc(p.gerencia)}" placeholder="Gerência (ex.: GEMIN)" list="lGer" style="text-transform:uppercase">
-            <div class="duo">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${p.vinculo === x ? 'on' : ''}" data-vp="${i}" data-v="${x}">${x.toUpperCase()}</button>`).join('')}</div>
-          </div>`).join('') + `<datalist id="lGer">${S.todasGerencias.map(g => `<option value="${esc(g)}">`).join('')}</datalist>`}`;
+            <input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Nome (opcional)" autocomplete="off">
+            ${selGer(i, p.gerencia)}
+            <div class="duo">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${p.vinculo === x ? 'on' : ''}" data-vp="${i}" data-v="${x}" aria-pressed="${p.vinculo === x}">${x.toUpperCase()}</button>`).join('')}</div>
+          </div>`).join('')}`;
       $('#menos').onclick = () => { if (F.pass.length > 1) { F.pass.pop(); pintarPass(); } };
-      $('#mais').onclick = () => { const u = F.pass[F.pass.length - 1] || {}; F.pass.push({ nome: '', gerencia: u.gerencia || F.ger, vinculo: u.vinculo || F.vin }); pintarPass(); };
-      $$('[data-ig]').forEach(b => b.onclick = () => {
-        F.iguais = b.dataset.ig === '1';
-        if (!F.iguais) F.pass.forEach(p => { p.gerencia = p.gerencia || F.ger; p.vinculo = p.vinculo || F.vin; });
-        else { F.ger = F.ger || F.pass[0].gerencia || ''; F.vin = F.vin || F.pass[0].vinculo || ''; }
-        pintarPass();
-      });
+      $('#mais').onclick = () => { F.pass.push({ nome: '', gerencia: '', vinculo: '' }); pintarPass(); falarSeLigado(`Passageiro ${F.pass.length}. Escolha a gerência.`); };
+      $('#copiar')?.addEventListener('click', () => { F.pass.forEach(p => { p.gerencia = F.pass[0].gerencia; p.vinculo = F.pass[0].vinculo; }); pintarPass(); toast('Copiado para todos.'); });
       $$('.nomeP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].nome = i.value; });
-      $$('.gerP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].gerencia = i.value.toUpperCase(); });
-      $$('[data-vp]').forEach(b => b.onclick = () => { F.pass[+b.dataset.vp].vinculo = b.dataset.v; pintarPass(); });
-      if (F.iguais) {
-        $('#ger').oninput = () => { F.ger = $('#ger').value.toUpperCase(); };
-        microfone($('[data-micg]'), $('#ger'), S.todasGerencias);
-        $('#chipsGer').onclick = e => { if (e.target.classList.contains('chip')) { $('#ger').value = e.target.textContent; F.ger = e.target.textContent; falarSeLigado(F.ger); } };
-        $$('[data-vg]').forEach(b => b.onclick = () => { F.vin = b.dataset.vg; pintarPass(); falarSeLigado(F.vin); });
-      }
+      $$('.gerP').forEach(i => i.onchange = () => { F.pass[+i.dataset.i].gerencia = i.value; pintarPass(); falarSeLigado(i.value); });
+      $$('[data-vp]').forEach(b => b.onclick = () => { F.pass[+b.dataset.vp].vinculo = b.dataset.v; pintarPass(); falarSeLigado(b.dataset.v); });
     }
     pintarPass();
 
@@ -394,52 +384,83 @@
       rec.onerror = () => toast('Não consegui ouvir. Tente de novo ou digite.');
       rec.start(); $('#falarDitado').textContent = '⏹ Parar'; $('#falarDitado').classList.add('ouvindo');
     };
-    // aplica no formulário o que foi entendido (pelo celular ou pela IA)
-    function aplicarDitado(r, texto, fonte) {
-      const P = (r.passageiros || []).filter(Boolean);
-      const N = { ...F };
+    // ---- ditado: o celular entende na hora (sinônimos); se faltar algo, a IA completa sozinha em seguida ----
+    const vinDe = x => /terc/i.test(x || '') ? 'Terceiro' : /hy|hid/i.test(x || '') ? 'Hydro' : '';
+    const NOMES = { origem: 'origem', destino: 'destino', hora_solicitada: 'hora que solicitou', hora_chegada: 'hora que o POOL chegou', gerencia: 'gerência', vinculo: 'Hydro/Terceiro' };
+    function aplicarDitado(r, texto, estado) {
+      const N = { ...F, pass: F.pass.map(p => ({ ...p })) };
       if (r.origem) N.origem = r.origem;
       if (r.destino) N.destino = r.destino;
       if (r.hora_solicitada) N.hora = r.hora_solicitada.slice(0, 5);
       if (r.hora_chegada) N.hora_fim = r.hora_chegada.slice(0, 5);
-      if (P.length) {
-        const vin = x => /terc/i.test(x || '') ? 'Terceiro' : /hy|hid/i.test(x || '') ? 'Hydro' : '';
-        N.pass = P.map(p => ({ nome: p.nome || '', gerencia: (p.gerencia || '').toUpperCase(), vinculo: vin(p.vinculo) }));
-        N.iguais = new Set(N.pass.map(p => p.gerencia + '|' + p.vinculo)).size <= 1;
-        N.ger = N.pass[0].gerencia; N.vin = N.pass[0].vinculo;
-      }
-      telaViagem(v, N);
+      const P = (r.passageiros || []).filter(Boolean);
+      if (P.length) N.pass = P.map(p => ({ nome: p.nome || '', gerencia: (p.gerencia || '').toUpperCase(), vinculo: vinDe(p.vinculo) }));
+      Object.assign(F, N); // o mesmo objeto continua valendo na tela redesenhada
+      telaViagem(v, F);
       $('#ditarBox').hidden = false; $('#ditoTxt').value = texto;
-      const NOMES = { origem: 'origem', destino: 'destino', hora_solicitada: 'hora que solicitou', hora_chegada: 'hora que o POOL chegou', gerencia: 'gerência', vinculo: 'Hydro/Terceiro' };
-      const duv = (r.duvidas || []).filter(Boolean);
-      $('#ditoRes').innerHTML = `<div class="confirma"><p>✔ ${esc(r.resumo || 'Viagem preenchida.')}</p>
-        ${duv.length ? `<p>⚠ Confira ou complete: <b>${esc(duv.map(d => NOMES[d] || d).join(', '))}</b></p>` : ''}
-        <p class="dica">${fonte === 'ia' ? 'Entendido pela IA.' : 'Entendido no celular.'} Confira os campos abaixo antes de salvar.</p>
-        ${fonte !== 'ia' && duv.length ? '<button type="button" class="btn claro" id="usarIA">🤖 Não entendeu direito? Tentar com a IA</button>' : ''}</div>`;
-      $('#usarIA')?.addEventListener('click', () => entenderComIA(texto));
-      [['origem', S.todosLocais], ['destino', S.todosLocais], ['ger', S.todasGerencias]].forEach(([id, lista]) => {
+      mostrarResultado(r, estado);
+      return N;
+    }
+    function faltas(N) {
+      const f = [];
+      if (!N.origem) f.push('origem'); if (!N.destino) f.push('destino');
+      if (!N.hora) f.push('hora_solicitada'); if (!N.hora_fim) f.push('hora_chegada');
+      if (N.pass.some(p => !p.gerencia || !S.todasGerencias.includes(p.gerencia))) f.push('gerencia');
+      if (N.pass.some(p => !p.vinculo)) f.push('vinculo');
+      return f;
+    }
+    function mostrarResultado(r, estado) {
+      const f = faltas(F);
+      const resumo = `${F.origem || '?'} → ${F.destino || '?'} · solicitou ${F.hora || '--:--'} · POOL chegou ${F.hora_fim || '--:--'} · ${F.pass.length} passageiro(s)`;
+      $('#ditoRes').innerHTML = `<div class="confirma"><p>✔ ${esc(resumo)}</p>
+        ${estado === 'ia' ? '<p class="dica">🤖 Conferindo com a IA para completar o que faltou…</p>' : ''}
+        ${f.length && estado !== 'ia' ? `<p>⚠ Complete ou confira: <b>${esc(f.map(d => NOMES[d] || d).join(', '))}</b></p>` : ''}
+        ${!f.length ? '<p>Tudo preenchido. Confira e toque em <b>Salvar viagem</b>.</p>' : ''}</div>`;
+      [['origem', S.todosLocais], ['destino', S.todosLocais]].forEach(([id, lista]) => {
         const inp = $('#' + id); if (!inp || !inp.value) return;
         if (!lista.some(x => chave(x) === chave(inp.value))) conferir(inp, inp.value, [inp.value], lista);
       });
-      falarSeLigado((r.resumo || 'Viagem preenchida.') + (duv.length ? ' Confira ' + duv.map(d => NOMES[d] || d).join(', ') : ''));
+      if (estado !== 'ia') falarSeLigado(resumo + (f.length ? '. Complete: ' + f.map(d => NOMES[d] || d).join(', ') : ''));
     }
-    async function entenderComIA(texto) {
-      const b = $('#usarIA') || $('#entenderDitado'); b.disabled = true; b.textContent = 'A IA está entendendo…';
-      try {
-        const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais.slice(0, 150), gerencias: S.todasGerencias.slice(0, 80) } });
-        if (error) throw new Error((await error.context?.json?.().catch(() => null))?.erro || error.message);
-        if (data?.erro) throw new Error(data.erro);
-        aplicarDitado(data.viagem || {}, texto, 'ia');
-      } catch (e) { toast('A IA não respondeu agora: ' + (e.message || e), 5000); b.disabled = false; b.textContent = '🤖 Tentar com a IA'; }
+    // junta a resposta da IA só onde o celular não entendeu e o motorista ainda não mexeu
+    function juntarIA(ia) {
+      const N = { ...F, pass: F.pass.map(p => ({ ...p })) };
+      const casa = (campo, val, norm = x => x) => { if (val && !N[campo]) N[campo] = norm(val); };
+      casa('origem', ia.origem); casa('destino', ia.destino);
+      casa('hora', ia.hora_solicitada, x => x.slice(0, 5)); casa('hora_fim', ia.hora_chegada, x => x.slice(0, 5));
+      const PI = (ia.passageiros || []).filter(Boolean);
+      const okGer = g => g && S.todasGerencias.includes(g);
+      if (PI.length > N.pass.length && N.pass.every(p => !p.nome)) while (N.pass.length < PI.length) N.pass.push({ nome: '', gerencia: '', vinculo: '' });
+      N.pass.forEach((p, i) => {
+        const q = PI[i]; if (!q) return;
+        const g = window.Ditado.casarGerencia(q.gerencia || '', S.todasGerencias) || (q.gerencia || '').toUpperCase();
+        if (!okGer(p.gerencia) && g) p.gerencia = g;
+        if (!p.vinculo && vinDe(q.vinculo)) p.vinculo = vinDe(q.vinculo);
+        if (!p.nome && q.nome) p.nome = q.nome;
+      });
+      return N;
     }
-    $('#entenderDitado').onclick = () => {
+    $('#entenderDitado').onclick = async () => {
       if (rec) rec.stop();
       const texto = $('#ditoTxt').value.trim();
       if (texto.length < 5) return toast('Fale ou escreva a viagem primeiro.');
-      // entendimento rápido no próprio celular (sinônimos pré-programados), sem esperar internet
       const r = window.Ditado.interpretar(texto, { locais: S.todosLocais, gerencias: S.todasGerencias, agora: agora() });
-      aplicarDitado(r, texto, 'local');
+      aplicarDitado(r, texto, faltas(estadoDitado(r)).length ? 'ia' : 'ok');
+      if (!faltas(F).length) return;
+      // completa com a IA automaticamente (mesmo botão), sem travar o formulário
+      try {
+        const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais.slice(0, 150), gerencias: S.todasGerencias.slice(0, 80) } });
+        if (error || data?.erro || !data?.viagem) throw new Error(data?.erro || error?.message || 'sem resposta');
+        if (!document.body.contains($('#ditoRes'))) return; // motorista já saiu da tela
+        const N = juntarIA(data.viagem);
+        Object.assign(F, N); telaViagem(v, F); $('#ditarBox').hidden = false; $('#ditoTxt').value = texto;
+        mostrarResultado(r, 'pronto');
+      } catch (e) {
+        if ($('#ditoRes')) mostrarResultado(r, 'pronto');
+      }
     };
+    const estadoDitado = r => ({ origem: r.origem, destino: r.destino, hora: r.hora_solicitada, hora_fim: r.hora_chegada,
+      pass: (r.passageiros || []).map(p => ({ nome: p.nome || '', gerencia: p.gerencia || '', vinculo: vinDe(p.vinculo) })) });
 
     $('#voltar').onclick = telaPrincipal;
     $('#apagar')?.addEventListener('click', async () => {
@@ -451,6 +472,9 @@
     $('#salvar').onclick = async () => {
       if (!F.origem.trim() || !F.destino.trim()) { toast('Preencha a origem e o destino.'); $(F.origem.trim() ? '#destino' : '#origem').focus(); return; }
       if (!F.hora_fim) { toast('Informe a hora que o POOL chegou no passageiro.'); $('#hora_fim').focus(); return; }
+      const semGer = F.pass.findIndex(p => !p.gerencia), semVin = F.pass.findIndex(p => !p.vinculo);
+      if (semGer >= 0) { toast(`Escolha a gerência do passageiro ${semGer + 1}.`, 3500); $$('.gerP')[semGer]?.focus(); return; }
+      if (semVin >= 0) { toast(`Marque Hydro ou Terceiro do passageiro ${semVin + 1}.`, 3500); $$('.pass')[semVin]?.scrollIntoView({ block: 'center' }); return; }
       const est = estimar(F.origem, F.destino);
       const b = $('#salvar'); b.disabled = true; b.textContent = 'Salvando…';
       try {
@@ -469,8 +493,8 @@
         };
         const linhas = F.pass.map(p => ({
           ...comum, solicitante: p.nome.trim() || null,
-          area: ((F.iguais ? F.ger : p.gerencia) || '').trim().toUpperCase() || null,
-          vinculo: (F.iguais ? F.vin : p.vinculo) || null
+          area: (p.gerencia || '').trim().toUpperCase() || null,
+          vinculo: p.vinculo || null
         }));
         const { error } = await sb.from('demandas').insert(linhas);
         if (error) throw error;

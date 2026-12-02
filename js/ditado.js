@@ -18,7 +18,17 @@
     GAINF: ['gainche', 'gain', 'gaim', 'gainfe', 'gainfi', 'gaimf', 'ganf', 'gaiinf', 'hinf', 'ainf', 'gainfo', 'gay nf'],
     GEMIN: ['gemim', 'gemin', 'gemi', 'jemin', 'gemini', 'gê mim', 'ge mim', 'gemem', 'geme'],
     GEMAN: ['geman', 'gêman', 'jeman', 'gemã', 'gemam', 'ge man'],
-    GAPMI: ['gapmi', 'gap mi', 'gapimi', 'gapemi'],
+    GAPMI: ['gapmi', 'gap mi', 'gapimi', 'gapemi', 'gapmy', 'gap me', 'gaap mi'],
+    GAECI: ['gaeci', 'gaesse', 'gaessi', 'ga eci', 'gaece', 'gaexi'],
+    GECGA: ['gecga', 'gecega', 'gec ga', 'geca', 'gesga'],
+    GALOB: ['galob', 'galobe', 'ga lob'],
+    GAOBE: ['gaobe', 'gaob', 'ga obe'],
+    GEHSE: ['gehse', 'gerse', 'geh se', 'gehsi'],
+    GEMPI: ['gempi', 'gempe', 'gem pi'],
+    GAEEM: ['gaeem', 'gaem', 'ga e em'],
+    GAGEP: ['gagep', 'gagepe', 'ga gep'],
+    GAPEP: ['gapep', 'gapepe'],
+    TI: ['ti', 'tê i', 'te i', 'informatica'],
     GAMEA: ['gamea', 'gaméa', 'gamea'],
     GALOG: ['galog', 'galogue', 'ga log'],
     GAMMI: ['gammi', 'gami', 'gamy'],
@@ -38,6 +48,42 @@
     'GALPAO DE LONA': ['galpao de lona', 'galpao lona'],
     'PORTARIA SECUNDARIA': ['portaria secundaria', 'portaria segundaria', 'portaria 2']
   };
+
+  // gerências pré-definidas (formulário do POOL + planilha 2026), da mais usada para a menos usada
+  const GERENCIAS = ['GAINF', 'GAPMI', 'GAMEA', 'GAMMI', 'GALOG', 'GEMAN', 'GAECI', 'GEMIN', 'GECGA', 'GATIM', 'GALOB', 'GAOBE', 'GAMAS',
+    'GASDT', 'TI', 'GAEEM', 'GAGEP', 'GAPEP', 'GEHSE', 'GEMPI', 'GAMEL', 'GADEM', 'NHB', 'BABS', 'GAMEM', 'GACGA', 'GEPEM', 'GAINT',
+    'GAIMP', 'GETEC', 'GERES', 'GASMO', 'GASIG', 'GALAM', 'GECON', 'GASAD', 'GALAP', 'GAPRE', 'GAEM', 'GAEMI', 'GAGEO', 'GALAD',
+    'GALAG', 'GAMEI', 'GAMEN', 'GAMPI', 'GSENG', 'IHS', 'DIMPA', 'CYBER', 'CONFIABILIDADE', 'BATEDOR', 'G.S. MINERODUTO'];
+  // como cada letra é falada (para siglas soletradas: "gê a i ene efe")
+  const LETRA = { a: 'a', b: 'be', c: 'ce', d: 'de', e: 'e', f: 'efe', g: 'ge', h: 'aga', i: 'i', j: 'jota', k: 'ca', l: 'ele', m: 'eme', n: 'ene', o: 'o', p: 'pe', q: 'que', r: 'erre', s: 'esse', t: 'te', u: 'u', v: 've', w: 'dabliu', x: 'xis', y: 'ipsilon', z: 'ze' };
+  // chave sonora própria para siglas (gemim = gemin, jemin = gemin, gainfe = gainf, gaesse = gaes…)
+  const somSigla = t => tira(t).replace(/[^a-z0-9]/g, '').replace(/^j/, 'g').replace(/gu([ei])/g, 'g$1').replace(/c([ei])/g, 's$1')
+    .replace(/ss/g, 's').replace(/ç/g, 's').replace(/[kq]u?/g, 'c').replace(/y/g, 'i').replace(/ph/g, 'f').replace(/h/g, '')
+    .replace(/m\b|m$/g, 'n').replace(/(.)\1+/g, '$1').replace(/^(.{3,}[bcdfgjlmnprstvxz])[ei]$/, '$1');
+  const esqueleto = t => somSigla(t).replace(/(?!^)[aeiou]/g, '');
+  const VARIANTES = new Map();
+  function variantes(sigla) {
+    if (VARIANTES.has(sigla)) return VARIANTES.get(sigla);
+    const w = tira(sigla).replace(/[^a-z0-9]/g, '');
+    const vs = new Set([w, w + 'e', w + 'i', w.split('').map(l => LETRA[l] || l).join(''), (LETRA[w[0]] || w[0]) + w.slice(1), w.slice(0, 2) + w.slice(2).split('').map(l => LETRA[l] || l).join('')]);
+    (SINONIMOS[sigla] || []).forEach(x => vs.add(x));
+    const out = [...vs].map(somSigla); VARIANTES.set(sigla, out); return out;
+  }
+  // tenta reconhecer uma gerência em 1 a 4 palavras faladas
+  function casarGerencia(falado, extras = [], exato = false) {
+    const f = somSigla(falado); if (f.length < 2) return null;
+    const lista = [...new Set([...GERENCIAS, ...extras.map(x => String(x).toUpperCase())])];
+    let melhor = null, nota = 0;
+    lista.forEach((g, ordem) => {
+      for (const v of variantes(g)) {
+        let n = v === f ? 1 : 1 - dist(f, v) / Math.max(f.length, v.length);
+        if (n < 1 && esqueleto(g).length >= 3 && esqueleto(falado) === esqueleto(g) && f[0] === v[0]) n = Math.max(n, 0.8);
+        n -= ordem * 0.0005; // empate: a mais usada
+        if (n > nota) { nota = n; melhor = g; }
+      }
+    });
+    return nota >= (exato || f.length <= 3 ? 0.97 : 0.78) ? melhor : null;
+  }
 
   // ---------- números falados ----------
   const NUM = {
@@ -147,7 +193,7 @@
       (atual || fora).push(w);
     }
     // informação dita para todos: "todos da GEMIN", "todos hydro"
-    const lerInfo = palavras => {
+    const lerInfo = (palavras, ehPassageiro) => {
       let vinculo = null, gerencia = null; const nome = [];
       const ws = palavras.slice();
       // letras soletradas "g a i n f" -> "gainf"
@@ -161,18 +207,26 @@
         const w = ws[i], dois = w + ' ' + (ws[i + 1] || '');
         if (PALAVRA_VIN.has(w)) { vinculo = PALAVRA_VIN.get(w); continue; }
         if (w === 'empresa' && PALAVRA_VIN.has(ws[i + 1])) continue;
-        const g2 = ws[i + 1] && casar(dois, gerencias, 0.8);
-        if (!gerencia && g2 && /^g/.test(som(dois))) { gerencia = g2; i++; continue; }
-        const g = casar(w, gerencias, w.length >= 4 ? 0.72 : 0.99);
-        if (!gerencia && g && (ws[i - 1] === 'gerencia' || ws[i - 1] === 'da' || ws[i - 1] === 'do' || /^g/.test(w) || SINONIMOS[chave(g)])) { gerencia = g; continue; }
-        if (ws[i - 1] === 'gerencia' && !gerencia) { gerencia = w.toUpperCase(); duvidas.push('gerencia'); continue; }
+        if (!gerencia) {
+          // janelas de 3, 2 e 1 palavras: "gê a infe", "ga inf", "gainf"
+          let achou = null, n = 0;
+          for (const k of [3, 2, 1]) {
+            const jan = ws.slice(i, i + k); if (jan.length < k || jan.some(x => PALAVRA_VIN.has(x) || (VAZIAS.has(x) && x.length > 1))) continue;
+            const ger = casarGerencia(jan.join(' '), gerencias, ehPassageiro && i === 0); // 1ª palavra depois de "passageiro" costuma ser nome
+            if (ger && (k > 1 || /^[gjt]/.test(w) || ws[i - 1] === 'gerencia' || w.length >= 4 && ger.length <= 5 && SINONIMOS[ger]?.some(x => somSigla(x) === somSigla(w)))) { achou = ger; n = k; break; }
+          }
+          if (achou) { gerencia = achou; i += n - 1; continue; }
+          if (ws[i - 1] === 'gerencia') { gerencia = w.toUpperCase(); duvidas.push('gerencia'); continue; }
+        }
+        if (['da', 'das', 'de', 'do', 'dos'].includes(w) && nome.length) { nome.push(w); continue; } // "Maria das Dores"
         if (VAZIAS.has(w) || /^\d+$/.test(w)) continue;
         nome.push(capitaliza(acento.get(w) || w));
       }
+      while (nome.length && /^d[aeo]s?$/.test(nome[nome.length - 1])) nome.pop();
       return { vinculo, gerencia, nome: nome.join(' ') };
     };
     const geral = lerInfo(fora);
-    let passageiros = blocos.map(b => { const x = lerInfo(b); return { nome: x.nome || null, gerencia: x.gerencia || geral.gerencia || null, vinculo: x.vinculo || geral.vinculo || null }; });
+    let passageiros = blocos.map(b => { const x = lerInfo(b, true); return { nome: x.nome || null, gerencia: x.gerencia || geral.gerencia || null, vinculo: x.vinculo || geral.vinculo || null }; });
     if (!passageiros.length) passageiros = Array.from({ length: qtd || 1 }, () => ({ nome: null, gerencia: geral.gerencia, vinculo: geral.vinculo }));
     else if (qtd && qtd > passageiros.length) for (let i = passageiros.length; i < qtd; i++) passageiros.push({ nome: null, gerencia: geral.gerencia, vinculo: geral.vinculo });
 
@@ -186,5 +240,5 @@
     return { origem, destino, hora_solicitada: hora, hora_chegada: hora_fim, passageiros, duvidas: [...new Set(duvidas)], resumo };
   }
 
-  window.Ditado = { interpretar, casar, SINONIMOS, VINCULO };
+  window.Ditado = { interpretar, casar, casarGerencia, SINONIMOS, VINCULO, GERENCIAS };
 })();
