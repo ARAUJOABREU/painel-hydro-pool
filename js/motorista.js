@@ -35,9 +35,10 @@
   $('#aCont').onclick = () => { contraste = !contraste; guarda.gravar('contraste', contraste); aplicarA11y(); };
   $('#aFalar').onclick = () => {
     voz = !voz; guarda.gravar('voz', voz); aplicarA11y();
-    if (voz) falar('Leitura em voz alta ligada. ' + tela.innerText.slice(0, 600)); else speechSynthesis?.cancel();
+    if (voz) falar('Leitura em voz alta ligada. ' + tela.innerText.slice(0, 600)); else if (window.AndroidVoz) AndroidVoz.calar(); else window.speechSynthesis?.cancel();
   };
   function falar(txt) {
+    if (window.AndroidVoz) { AndroidVoz.falar(String(txt)); return; } // voz do próprio Android (APK)
     if (!window.speechSynthesis) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.rate = 1;
@@ -47,7 +48,18 @@
   aplicarA11y();
 
   // ditado por voz (Chrome / Android)
-  const Reconhecer = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // No APK, usa o reconhecimento de voz do próprio Android (pode funcionar sem internet)
+  function ReconhecerAndroid() {
+    const r = this, id = 'v' + Date.now() + Math.random().toString(36).slice(2, 6);
+    window.__vozCb = window.__vozCb || {};
+    window.__vozResultado = window.__vozResultado || ((i, falas) => { const c = window.__vozCb[i]; delete window.__vozCb[i]; if (!c) return;
+      const alt = falas.map(t => ({ transcript: t })); alt.isFinal = true;
+      c.onresult && c.onresult({ resultIndex: 0, results: [alt] }); c.onend && c.onend(); });
+    window.__vozErro = window.__vozErro || (i => { const c = window.__vozCb[i]; delete window.__vozCb[i]; if (c) { c.onerror && c.onerror(); c.onend && c.onend(); } });
+    r.start = () => { window.__vozCb[id] = r; AndroidVoz.ouvir(id); };
+    r.stop = () => { };
+  }
+  const Reconhecer = window.AndroidVoz ? ReconhecerAndroid : (window.SpeechRecognition || window.webkitSpeechRecognition);
   // ao falar, o app mostra o que entendeu e sugere o nome parecido já usado, para o motorista confirmar
   // mostra o que foi entendido e sugere o nome parecido já usado, para o motorista confirmar
   function conferir(input, dito, falas, lista, deNovo) {

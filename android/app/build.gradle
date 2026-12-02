@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'br.com.araujoabreu.poolmotorista'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'br.com.araujoabreu.poolmotorista'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    signingConfigs {
+        app {
+            // chave de assinatura fixa (guardada como segredo do GitHub) para as atualizações instalarem por cima
+            def ks = System.getenv('APK_KEYSTORE_PATH')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('APK_KEYSTORE_SENHA')
+                keyAlias 'pool'
+                keyPassword System.getenv('APK_KEYSTORE_SENHA')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('APK_KEYSTORE_PATH') ? signingConfigs.app : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
