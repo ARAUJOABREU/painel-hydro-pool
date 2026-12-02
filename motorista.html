@@ -54,6 +54,18 @@
     .vazio{text-align:center;color:var(--suave);padding:20px}
     #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--txt);color:#fff;padding:14px 20px;border-radius:12px;font-weight:700;z-index:20;display:none;max-width:90%;text-align:center}
     .sr{position:absolute;left:-9999px}
+    .chips.rolar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px;scrollbar-width:none}
+    .chips.rolar .chip{flex:none}
+    .confirma{background:#fff7d6;border:2px solid #e8cf6b;border-radius:12px;padding:10px;margin-top:8px}
+    .confirma p{margin:0 0 4px}
+    .confirma .chips{margin-top:4px}
+    .chip.sug{background:var(--verde);color:#fff;border-color:var(--verde)}
+    .dica{color:var(--suave);font-size:.9rem;margin:8px 0 0}
+    .duo-r{display:flex;gap:10px;justify-content:center}
+    .duo-r .btn{margin:0;max-width:none}
+    .duo-r #voltar{flex:0 0 72px}
+    .duo-r #salvar{flex:1;max-width:640px;box-shadow:0 4px 14px #0003}
+    @media (max-width:420px){header{padding:8px 10px;flex-wrap:nowrap}header h1{font-size:.9rem;min-width:0}header small{font-size:.72rem}.ac{gap:4px}.ac button{min-width:44px;min-height:44px;font-size:.85rem}main{padding:10px}.card{padding:12px}label{margin-top:12px}}
   </style>
 </head>
 <body>
@@ -69,7 +81,7 @@
   <main id="tela" aria-live="polite"></main>
   <div id="toast" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js?v=202612021400"></script>
-  <script src="js/motorista.js?v=202612021400"></script>
+  <script src="js/config.js?v=202612021115"></script>
+  <script src="js/motorista.js?v=202612021115"></script>
 </body>
 </html>

@@ -298,3 +298,6 @@ $$;
 revoke execute on function public.proximos_numeros_folha(int) from public;
 grant execute on function public.proximos_numeros_folha(int) to anon, authenticated;
 grant usage, select on sequence public.folha_numero_seq to service_role;
+
+-- hora em que o POOL chegou no destino (app do motorista)
+alter table public.demandas add column if not exists hora_destino time;

@@ -342,7 +342,7 @@
     const traj = d.rota || [d.origem, d.destino].filter(Boolean).join(' → ');
     return `<tr data-id="${d.id}" class="${S.sel.has(d.id) ? 'marcada' : ''}">
       ${ed ? `<td class="sel"><input type="checkbox" class="marca" ${S.sel.has(d.id) ? 'checked' : ''}></td>` : ''}
-      <td>${fmtData(d.data)}${d.hora ? `<br><small>${d.hora.slice(0, 5)}${d.hora_fim ? '–' + d.hora_fim.slice(0, 5) : ''}</small>` : ''}${d.folha_numero ? `<br><small class="folha-ref">${d.folha_id ? `<a href="${esc(urlArquivo(byId('folhas', d.folha_id)))}" target="_blank" rel="noopener" title="Ver folha digitalizada">📄</a>` : (d.origem_registro === 'app' ? '📱' : '📄')} Folha ${d.folha_numero}${d.folha_linha ? ' · L' + d.folha_linha : ''}</small>` : ''}</td>
+      <td>${fmtData(d.data)}${horasTxt(d)}${d.folha_numero ? `<br><small class="folha-ref">${d.folha_id ? `<a href="${esc(urlArquivo(byId('folhas', d.folha_id)))}" target="_blank" rel="noopener" title="Ver folha digitalizada">📄</a>` : (d.origem_registro === 'app' ? '📱' : '📄')} Folha ${d.folha_numero}${d.folha_linha ? ' · L' + d.folha_linha : ''}</small>` : ''}</td>
       <td>${esc(d.canal)}</td>
       <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : '<span class="tag">Não classificado</span>'}</td>
       <td>${esc(d.gerencia || d.area || '')}</td>
@@ -486,6 +486,12 @@
         } catch (e) { erro(e, 'Editar em massa'); return false; }
       }
     });
+  }
+  function horasTxt(d) {
+    const h = x => x ? x.slice(0, 5) : '';
+    if (d.hora) return `<br><small>${h(d.hora)}${d.hora_fim ? '–' + h(d.hora_fim) : ''}${d.hora_destino ? ' → ' + h(d.hora_destino) : ''}</small>`;
+    if (d.hora_fim || d.hora_destino) return `<br><small title="Pegou o passageiro → chegou no destino">${h(d.hora_fim) || '--:--'}${d.hora_destino ? ' → ' + h(d.hora_destino) : ''}</small>`;
+    return '';
   }
   async function excluirDemandas(ids) {
     if (!ids.length) return;
@@ -761,6 +767,7 @@
     const corpo = `<div class="form">
       <label>Data<input type="date" name="data" value="${esc(d.data)}" required></label>
       <label>Hora solicitou / POOL chegou<span style="display:flex;gap:6px"><input type="time" name="hora" value="${esc((d.hora || '').slice(0, 5))}" style="flex:1"><input type="time" name="hora_fim" value="${esc((d.hora_fim || '').slice(0, 5))}" style="flex:1"></span></label>
+      <label>Hora que chegou no destino<input type="time" name="hora_destino" value="${esc((d.hora_destino || '').slice(0, 5))}"></label>
       <label>Canal${sel('canal', CANAIS.map(c => [c, c]), d.canal)}</label>
       <label>Tipo de demanda${sel('tipo_id', S.tipos.filter(t => t.ativo || t.id === d.tipo_id).map(t => [t.id, t.nome]), d.tipo_id, '— não classificado —')}</label>
       <label>Status${sel('status', STATUS.map(s => [s, s]), d.status)}</label>
@@ -895,6 +902,7 @@
         const d = lerForm(m);
         if (!d.codigo) { toast('Informe o código.', 'erro'); return false; }
         d.codigo = normVeic(d.codigo);
+        if (!/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]+ \d{3}$/.test(d.codigo)) { toast('Código fora do padrão: use PALAVRA + 3 números (ex.: RESERVA 008).', 'erro'); return false; }
         const q = novo ? sb.from('veiculos').insert(d) : sb.from('veiculos').update(d).eq('id', v.id);
         const { data, error } = await q.select();
         if (error) { erro(error, 'Salvar veículo'); return false; }
@@ -946,9 +954,38 @@
             ${ed ? `<button class="btn claro mini" data-excfolha="${f.id}" title="Excluir folha">🗑</button>` : ''}
           </div></td></tr>`;
       }).join('') || '<tr><td colspan="8" class="vazio">Nenhuma folha enviada ainda.</td></tr>'}
-      </tbody></table></div>`;
+      </tbody></table></div>
+      ${folhasDoApp()}`;
   };
+  // folhas preenchidas pelo app do motorista (agrupadas pelo nº da folha)
+  function folhasDoApp() {
+    const G = new Map();
+    S.demandas.filter(d => d.origem_registro === 'app' && d.folha_numero).forEach(d => {
+      const g = G.get(d.folha_numero) || { n: d.folha_numero, data: d.data, mot: d.motorista_id, vei: d.veiculo_id, v: [] };
+      g.v.push(d); G.set(d.folha_numero, g);
+    });
+    const L = [...G.values()].sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.n - a.n);
+    const hs = g => g.v.map(d => d.hora_fim || d.hora).filter(Boolean).sort();
+    return `<h2 style="margin-top:26px">📱 Folhas do app do motorista</h2>
+      <p class="sub">Viagens lançadas pelo motorista no celular (<a href="motorista.html" target="_blank" rel="noopener">abrir o app</a>). Elas já entram em Demandas como POOL Interno.</p>
+      <div class="tabela"><table><thead><tr><th>Folha nº</th><th>Data</th><th>Motorista</th><th>Carro</th><th>Viagens</th><th>Horário</th><th></th></tr></thead><tbody>
+      ${L.map(g => { const h = hs(g); return `<tr>
+        <td><b>Folha ${g.n}</b></td><td>${fmtData(g.data)}</td><td>${esc(nomeMot(g.mot) || '—')}</td><td>${esc(codVei(g.vei) || '—')}</td>
+        <td>${g.v.length}</td><td>${h.length ? h[0].slice(0, 5) + ' – ' + h[h.length - 1].slice(0, 5) : '—'}</td>
+        <td><div class="mini-acoes"><button class="btn verde mini" data-verfolha="${g.n}">Ver viagens</button>
+          ${podeEditar() ? `<button class="btn claro mini" data-excapp="${g.n}" title="Excluir esta folha e suas viagens">🗑</button>` : ''}</div></td></tr>`; }).join('')
+        || '<tr><td colspan="7" class="vazio">Nenhuma folha lançada pelo app ainda.</td></tr>'}
+      </tbody></table></div>`;
+  }
   VIEWS.folhas.ligar = () => {
+    $$('[data-verfolha]').forEach(b => b.addEventListener('click', () => {
+      Object.keys(S.f).forEach(k => { if (k !== 'mes') S.f[k] = ''; });
+      S.f.mes = 'todos'; S.f.busca = 'folha ' + b.dataset.verfolha; S.page = 0; ir('demandas');
+    }));
+    $$('[data-excapp]').forEach(b => b.addEventListener('click', () => {
+      const ids = S.demandas.filter(d => d.origem_registro === 'app' && String(d.folha_numero) === b.dataset.excapp).map(d => d.id);
+      excluirDemandas(ids);
+    }));
     const z = $('#soltar');
     if (z) {
       $('#folhaArq').addEventListener('change', e => enviarFolhas([...e.target.files]));
@@ -1232,7 +1269,7 @@
   }
   function exportarDemandas(L) {
     exportar(L.map(d => ({
-      Data: fmtData(d.data), 'Hora solicitou': (d.hora || '').slice(0, 5), 'Hora POOL chegou': (d.hora_fim || '').slice(0, 5), Canal: d.canal, Tipo: tipoDe(d.tipo_id)?.nome || '', Gerência: d.gerencia || '', Área: d.area || '',
+      Data: fmtData(d.data), 'Hora solicitou': (d.hora || '').slice(0, 5), 'Hora POOL chegou': (d.hora_fim || '').slice(0, 5), 'Hora chegou destino': (d.hora_destino || '').slice(0, 5), Canal: d.canal, Tipo: tipoDe(d.tipo_id)?.nome || '', Gerência: d.gerencia || '', Área: d.area || '',
       'Passageiro/cliente': d.solicitante || '', Vínculo: d.vinculo || '', Origem: d.origem || '', Destino: d.destino || '', Rota: d.rota || '', Motorista: nomeMot(d.motorista_id), Veículo: codVei(d.veiculo_id),
       Status: d.status, 'Atendimento Araújo Abreu': ehSolicitacao(d) ? atend(d) : '', Avaliação: ehSolicitacao(d) && d.avaliacao ? d.avaliacao : '', Prioridade: d.prioridade, Observação: d.observacao || ''
     })), 'demandas');
