@@ -240,5 +240,7 @@
     return { origem, destino, hora_solicitada: hora, hora_chegada: hora_fim, passageiros, duvidas: [...new Set(duvidas)], resumo };
   }
 
-  window.Ditado = { interpretar, casar, casarGerencia, SINONIMOS, VINCULO, GERENCIAS };
+  // locais cadastrados com cerca: nome oficial + sinônimos entram no entendimento do ditado
+  function registrarLocais(lista) { (lista || []).forEach(c => { if (!c?.nome) return; SINONIMOS[c.nome] = [...new Set([...(SINONIMOS[c.nome] || []), ...(c.sinonimos || [])])]; }); }
+  window.Ditado = { registrarLocais, interpretar, casar, casarGerencia, SINONIMOS, VINCULO, GERENCIAS };
 })();

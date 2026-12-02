@@ -353,3 +353,11 @@ select cron.schedule('avisar-vencimentos', '7 11 * * *',
 -- motorista/veículo distribuídos pela proporção nos registros antigos (marcados para conferência)
 alter table public.demandas add column if not exists motorista_estimado boolean default false;
 alter table public.demandas add column if not exists veiculo_estimado boolean default false;
+
+-- locais com cerca (GPS do app) e chegada real
+create table if not exists public.locais (id text primary key, nome text not null, sinonimos text[] not null default '{}', lat double precision not null, lng double precision not null, raio_m int not null default 30, ativo boolean not null default true, updated_at timestamptz default now());
+alter table public.locais enable row level security;
+create policy publico_total on public.locais for all to anon, authenticated using (true) with check (true);
+grant select, insert, update, delete on public.locais to anon, authenticated; grant all on public.locais to service_role;
+alter table public.demandas add column if not exists chegada_gps boolean default false;
+-- (os 40 locais vêm do arquivo pool-cercas.json: painel → Cadastros → Importar cercas)

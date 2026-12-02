@@ -7,6 +7,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -27,6 +30,9 @@ public class MainActivity extends Activity {
     private static final String URL = "https://araujoabreu.github.io/painel-hydro-pool/motorista.html";
     private static final String HOST = "araujoabreu.github.io";
     private static final int PEDIDO_VOZ = 7;
+    private static final int PEDIDO_GPS = 8;
+    private String geoOrigem = null;
+    private GeolocationPermissions.Callback geoCb = null;
     private WebView web;
     private TextToSpeech tts;
     private String vozId = null;
@@ -42,8 +48,21 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.0");
-        web.setWebChromeClient(new WebChromeClient());
+        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.1");
+        s.setGeolocationEnabled(true);
+        web.setWebChromeClient(new WebChromeClient() {
+            // GPS do app: libera a localização para a página do POOL (a permissão do Android é pedida uma vez)
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origem, GeolocationPermissions.Callback cb) {
+                boolean ok = origem != null && origem.contains(HOST);
+                if (ok && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    geoOrigem = origem; geoCb = cb;
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, PEDIDO_GPS);
+                    return;
+                }
+                cb.invoke(origem, ok, false);
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
@@ -97,6 +116,16 @@ public class MainActivity extends Activity {
         ArrayList<String> r = (resultado == RESULT_OK && dados != null) ? dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
         if (r == null || r.isEmpty()) devolver("window.__vozErro && window.__vozErro(" + id + ")");
         else devolver("window.__vozResultado && window.__vozResultado(" + id + "," + new JSONArray(r).toString() + ")");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int pedido, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(pedido, perms, res);
+        if (pedido == PEDIDO_GPS && geoCb != null) {
+            boolean ok = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
+            geoCb.invoke(geoOrigem, ok, false);
+            geoCb = null;
+        }
     }
 
     @Override

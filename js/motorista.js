@@ -140,15 +140,16 @@
     let raw;
     try {
       if (!navigator.onLine) throw new Error('sem internet');
-      const [m, v, d, t] = await comTempo(Promise.all([
+      const [m, v, d, t, l] = await comTempo(Promise.all([
         sb.from('motoristas').select('id,nome,foto,ativo').eq('ativo', true).order('nome'),
         sb.from('veiculos').select('id,codigo,ativo').eq('ativo', true).order('codigo'),
         sb.from('demandas').select('origem,destino,area').eq('canal', 'POOL Interno').order('data', { ascending: false }).limit(3000),
-        buscarTodos('tempos_rota', 'origem,destino,minutos').catch(() => null)
+        buscarTodos('tempos_rota', 'origem,destino,minutos').catch(() => null),
+        sb.from('locais').select('id,nome,sinonimos,lat,lng,raio_m').eq('ativo', true).then(r => r.data || null).catch(() => null)
       ]), 10000);
       if (m.error) throw m.error;
       const antigo = guarda.ler('cad', null);
-      raw = { m: m.data || [], v: v.data || [], d: d.data || [], t: t || antigo?.t || [], em: new Date().toISOString() };
+      raw = { m: m.data || [], v: v.data || [], d: d.data || [], t: t || antigo?.t || [], l: l || antigo?.l || [], em: new Date().toISOString() };
       guarda.gravar('cad', raw);
       if (!guarda.ler('cad', null)) guarda.gravar('cad', { ...raw, m: raw.m.map(x => ({ ...x, foto: null })) }); // sem espaço: guarda sem fotos
     } catch (e) {
@@ -158,8 +159,11 @@
     }
     montarCadastros(raw);
   }
-  function montarCadastros({ m, v, d, t }) {
+  function montarCadastros({ m, v, d, t, l }) {
     d = { data: d }; t = t || [];
+    // locais com cerca (GPS) e seus sinônimos para o ditado
+    S.cercas = (l || []).map(x => ({ ...x, lat: +x.lat, lng: +x.lng, raio_m: +x.raio_m }));
+    if (window.Ditado?.registrarLocais) window.Ditado.registrarLocais(S.cercas);
     S.motoristas = m || []; S.veiculos = v || [];
     const top = (vals, n) => {
       const c = new Map(); vals.filter(Boolean).forEach(x => { x = String(x).trim(); c.set(x, (c.get(x) || 0) + 1); });
@@ -169,6 +173,7 @@
     const daPlanilha = [...new Set(t.flatMap(r => [r.origem, r.destino]).filter(x => x !== '*'))];
     S.todosLocais = top((d.data || []).flatMap(x => [x.origem, x.destino]), 400);
     const ja = new Set(S.todosLocais.map(chave));
+    S.cercas.forEach(c => { if (!ja.has(chave(c.nome))) { S.todosLocais.push(c.nome); ja.add(chave(c.nome)); } });
     daPlanilha.forEach(x => { if (!ja.has(chave(x))) { S.todosLocais.push(x); ja.add(chave(x)); } });
     // gerências pré-definidas primeiro (lista oficial), depois as que aparecem no histórico
     const oficiais = (window.Ditado?.GERENCIAS || []);
@@ -265,8 +270,10 @@
     const p = fila().length, on = navigator.onLine;
     const el = $('#rede'); if (!el) return;
     el.className = 'rede ' + (on ? (p ? 'pend' : 'ok') : 'off');
+    const mon = (typeof monitores === 'function' ? monitores() : []).flatMap(m => m.destinos.filter(x => !x.hora).map(x => x.nome));
     el.innerHTML = on ? (p ? `⏳ ${p} viagem(ns) aguardando envio <button type="button" id="enviarJa">Enviar agora</button>` : '🟢 Online · tudo enviado')
       : `📴 Sem internet${p ? ` · ${p} viagem(ns) guardada(s) no celular` : ''} — pode continuar usando`;
+    if (mon.length) el.innerHTML += `<div class="gps-on">📍 GPS acompanhando a chegada em ${esc([...new Set(mon)].join(', '))}</div>`;
     $('#enviarJa')?.addEventListener('click', async () => { const n = await sincronizar(); toast(n ? `${n} viagem(ns) enviada(s).` : 'Ainda não deu para enviar.'); if (n && S.mot && S.vei && $('#nova')) telaPrincipal(); });
   }
   window.addEventListener('online', async () => { statusRede(); const n = await sincronizar(); if (n) { toast(`Internet voltou: ${n} viagem(ns) enviada(s). ✔`); if ($('#nova')) telaPrincipal(); } });
@@ -376,6 +383,64 @@
     return { ok: true, codigo: `${m[1]} ${m[2].padStart(3, '0')}` };
   }
 
+  // ---------- GPS: onde estou e chegada no destino ----------
+  const distM = (a, b, c, d) => { const R = 6371000, r = x => x * Math.PI / 180, dl = r(c - a), dg = r(d - b); const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  function cercaEm(lat, lng, prec = 20) {
+    let melhor = null;
+    for (const c of S.cercas || []) {
+      const d = distM(lat, lng, c.lat, c.lng), folga = c.raio_m + Math.min(prec, 40);
+      if (!melhor || d - c.raio_m < melhor.d - melhor.c.raio_m) melhor = { c, d, dentro: d <= folga };
+    }
+    return melhor;
+  }
+  const cercaDoNome = nome => (S.cercas || []).find(c => chave(c.nome) === chave(nome) || (c.sinonimos || []).some(x => chave(x) === chave(nome)));
+  const posicao = () => new Promise((ok, falha) => {
+    if (!navigator.geolocation) return falha(new Error('Este celular não tem localização.'));
+    navigator.geolocation.getCurrentPosition(ok, e => falha(new Error(e.code === 1 ? 'Permita o acesso à localização para usar o GPS.' : 'Não consegui pegar a localização agora.')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+  });
+  async function ondeEstou() {
+    const p = await posicao(), r = cercaEm(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
+    return r && (r.dentro || r.d - r.c.raio_m < 150) ? r : null;
+  }
+  // acompanha a chegada: quando o carro entra na cerca do destino, grava a hora real
+  const monitores = () => guarda.ler('chegadas', []).filter(m => Date.now() - m.inicio < 4 * 3600e3);
+  let vigia = null;
+  function vigiarChegadas() {
+    const M = monitores(); guarda.gravar('chegadas', M);
+    if (!M.length || !navigator.geolocation) { if (vigia != null) { navigator.geolocation.clearWatch(vigia); vigia = null; } statusRede(); return; }
+    if (vigia == null) vigia = navigator.geolocation.watchPosition(p => chegou(p.coords), () => { }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+    statusRede();
+  }
+  async function chegou(co) {
+    let M = monitores(), mudou = false;
+    for (const m of M) {
+      for (const dst of m.destinos.filter(x => !x.hora)) {
+        const c = cercaDoNome(dst.nome); if (!c) continue;
+        if (distM(co.latitude, co.longitude, c.lat, c.lng) <= c.raio_m + Math.min(co.accuracy || 20, 40)) {
+          dst.hora = agora(); mudou = true;
+          await registrarChegada(m, dst);
+          toast(`📍 Chegada em ${c.nome} registrada às ${dst.hora}`, 4000);
+        }
+      }
+    }
+    if (mudou) { guarda.gravar('chegadas', M.filter(m => m.destinos.some(x => !x.hora))); vigiarChegadas(); if ($('#nova')) telaPrincipal(); }
+  }
+  async function registrarChegada(m, dst) {
+    // pega as linhas da viagem (enviadas ou ainda na fila) e grava a hora real de chegada nesse destino
+    const k = m.k, op = fila().find(o => o.viagem_id === m.viagem_id && o.op === 'salvar');
+    let linhas = op ? op.linhas : null;
+    if (!linhas) {
+      const c = guarda.ler('dia', null);
+      linhas = (c && c.k === k ? c.rows : []).filter(r => r.viagem_id === m.viagem_id);
+      if (navigator.onLine) { try { const r = await sb.from('demandas').select('*').eq('viagem_id', m.viagem_id); if (r?.data?.length) linhas = r.data; } catch { } }
+    }
+    if (!linhas?.length) return;
+    const limpa = linhas.map(({ id, created_at, updated_at, _pend, ...l }) => chave(l.destino) === chave(dst.nome) || cercaDoNome(l.destino)?.id === cercaDoNome(dst.nome)?.id
+      ? { ...l, hora_destino: dst.hora, hora_destino_estimada: false, chegada_gps: true } : l);
+    enfileirar({ op: 'salvar', k, viagem_id: m.viagem_id, linhas: limpa, ids: [], em: Date.now() });
+    await sincronizar();
+  }
+
   async function telaPrincipal() {
     S.dia = hoje(); cabecalho();
     tela.innerHTML = '<div class="vazio">Carregando suas viagens…</div>';
@@ -395,7 +460,7 @@
         return `<div class="card viagem">
           <span class="n" aria-label="Linha ${v.linha || i + 1}">${v.linha || i + 1}</span>
           <div class="t"><b>${esc(v.origem || '?')} → ${esc(v.destinos.length > 1 ? v.destinos.join(', ') : v.destino || '?')}</b>
-            <small>Solicitou ${h(v.hora)} · POOL chegou ${h(v.hora_fim)} · destino ≈ ${h(v.hora_destino)}</small>
+            <small>Solicitou ${h(v.hora)} · POOL chegou ${h(v.hora_fim)} · destino ${v.rows.some(r => r.chegada_gps) ? '📍' : '≈'} ${h(v.hora_destino)}</small>
             <small>👥 ${v.rows.length} passageiro(s) · ${esc(ger || 'sem gerência')} ${vin.map(x => `<span class="tag ${x === 'Terceiro' ? 't' : ''}">${esc(x)}</span>`).join(' ')}</small>
             ${nomes.length ? `<small>${esc(nomes.join(', '))}</small>` : ''}
             ${v.pend ? '<small class="pend-tag">⏳ guardada no celular, será enviada quando tiver internet</small>' : ''}</div>
@@ -425,10 +490,11 @@
 
   function telaViagem(v, F) {
     cabecalho();
+    const primeira = !F;
     F = F || estadoDe(v);
     const campoTxt = (id, rot, val, chips, ph) => `
       <label for="${id}">${rot}</label>
-      <div class="campo"><input id="${id}" value="${esc(val || '')}" placeholder="${ph}" autocomplete="off"><button class="mic" type="button" data-mic="${id}" aria-label="Falar">🎤</button></div>
+      <div class="campo"><input id="${id}" value="${esc(val || '')}" placeholder="${ph}" autocomplete="off">${id === 'origem' && (S.cercas || []).length ? '<button class="mic" type="button" id="gpsOrigem" aria-label="Usar minha localização">📍</button>' : ''}<button class="mic" type="button" data-mic="${id}" aria-label="Falar">🎤</button></div>
       ${chips.length ? `<div class="chips rolar" data-para="${id}">${chips.map(c => `<button type="button" class="chip">${esc(c)}</button>`).join('')}</div>` : ''}`;
     const campoHora = (id, rot, val) => `
       <label for="${id}">${rot}</label>
@@ -457,6 +523,21 @@
       ${v ? '<button class="btn perigo" id="apagar">🗑 Apagar esta viagem</button>' : ''}`;
     document.body.insertAdjacentHTML('beforeend', `<div class="rodape duo-r"><button class="btn claro" id="voltar" aria-label="Voltar sem salvar">←</button><button class="btn" id="salvar">✔ Salvar viagem</button></div>`);
 
+    // 📍 origem pela localização (cercas cadastradas)
+    const usarGps = async (avisar) => {
+      const b = $('#gpsOrigem'); if (!b) return;
+      b.classList.add('ouvindo');
+      const o0 = $('#origem'), v0 = o0.value;
+      try {
+        const r = await ondeEstou();
+        if (!avisar && (!document.body.contains(o0) || o0.value !== v0)) return; // a tela mudou ou o motorista já escreveu
+        if (r) { const o = o0; o.value = r.c.nome; o.dispatchEvent(new Event('input')); toast(`📍 Você está em ${r.c.nome}`); }
+        else if (avisar) toast('Não reconheci este local. Digite a origem.');
+      } catch (e) { if (avisar) toast(e.message, 4000); }
+      finally { b.classList.remove('ouvindo'); }
+    };
+    $('#gpsOrigem')?.addEventListener('click', () => usarGps(true));
+    if (!v && primeira && $('#gpsOrigem')) navigator.permissions?.query({ name: 'geolocation' }).then(st => { if (st.state === 'granted') usarGps(false); }).catch(() => { });
     // campos de cima
     ['origem', 'destino', 'hora', 'hora_fim'].forEach(id => $('#' + id).addEventListener('input', () => { F[id] = $('#' + id).value; mostrarEstimativa(); }));
     $$('[data-mic]').forEach(b => microfone(b, $('#' + b.dataset.mic), S.todosLocais));
@@ -659,6 +740,12 @@
         enfileirar({ op: 'salvar', k: chaveDia(), viagem_id, linhas, ids: v ? v.rows.filter(r => !r._pend && r.viagem_id !== viagem_id).map(r => r.id) : [], em: Date.now() });
         await sincronizar();
         const ficou = fila().some(o => o.viagem_id === viagem_id);
+        // GPS: acompanha a chegada nos destinos que têm cerca
+        const dests = [...new Set(linhas.map(l => l.destino))].filter(dn => cercaDoNome(dn));
+        if (dests.length) {
+          guarda.gravar('chegadas', [...monitores().filter(m => m.viagem_id !== viagem_id), { viagem_id, k: chaveDia(), inicio: Date.now(), destinos: dests.map(nome => ({ nome, hora: null })) }]);
+          vigiarChegadas();
+        }
         toast(ficou ? '📴 Viagem guardada no celular. Será enviada quando tiver internet.' : (v ? 'Viagem atualizada. ✔' : `Viagem salva! ✔ ${linhas.length} passageiro(s)`), ficou ? 4500 : 2600);
         telaPrincipal();
       } catch (e) {
@@ -678,6 +765,6 @@
     if (S.mot && !S.motoristas.some(m => m.id === S.mot.id)) S.mot = null;
     if (S.vei && !S.veiculos.some(v => v.id === S.vei.id)) S.vei = null;
     if (!S.mot) telaMotorista(); else if (!S.vei) telaVeiculo(); else telaPrincipal();
-    sincronizar();
+    sincronizar(); vigiarChegadas();
   })();
 })();

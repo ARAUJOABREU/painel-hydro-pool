@@ -626,7 +626,7 @@
   }
   function horasTxt(d) {
     const h = x => x ? x.slice(0, 5) : '';
-    const dest = d.hora_destino ? ` → ${d.hora_destino_estimada ? '≈' : ''}${h(d.hora_destino)}` : '';
+    const dest = d.hora_destino ? ` → ${d.chegada_gps ? '📍' : d.hora_destino_estimada ? '≈' : ''}${h(d.hora_destino)}` : '';
     if (d.hora || d.hora_fim || d.hora_destino) return `<br><small title="Solicitou – POOL chegou no passageiro → chegada no destino${d.hora_destino_estimada ? ' (estimada pelo tempo médio da rota)' : ''}">${h(d.hora) || '--:--'}${d.hora_fim ? '–' + h(d.hora_fim) : ''}${dest}</small>`;
     return '';
   }
@@ -920,6 +920,9 @@
           ${S.veiculos.map(v => `<tr><td><b>${esc(v.codigo)}</b></td><td>${esc(v.categoria)}</td><td>${esc([v.placa, v.modelo].filter(Boolean).join(' · '))}</td><td>${num(uso('veiculo_id', v.id))}</td><td>${v.ativo ? 'Ativo' : 'Inativo'}</td>
             ${adm ? `<td><button class="btn claro mini" data-vei="${v.id}">✎</button></td>` : ''}</tr>`).join('')}</tbody></table></div></div>
       </div>
+      <div class="painel"><h3>Locais com cerca (GPS do app) ${podeEditar() ? '<label class="btn verde mini" style="cursor:pointer">⬆ Importar cercas (.json)<input type="file" id="cercaArq" accept=".json" hidden></label>' : ''}</h3>
+        <p class="sub">O app usa estes locais para preencher a origem pelo GPS e registrar a hora real de chegada no destino. Os sinônimos ajudam o ditado.</p>
+        <div id="cercasBox" class="vazio">Carregando…</div></div>
       <div class="painel"><h3>Tempo médio de viagem por rota ${podeEditar() ? '<label class="btn verde mini" style="cursor:pointer">⬆ Importar planilha de tempos<input type="file" id="tempoArq" accept=".xlsx,.xls" hidden></label>' : ''}</h3>
         <p class="sub">Usado pelo app do motorista para estimar a hora de chegada no destino. Rotas sem histórico usam a média geral. Importe a planilha "CONTROLE DO ATENDIMENTO POOL" (abas com as colunas ORIGEM, DESTINO e tempo) para atualizar.</p>
         <div id="temposBox" class="vazio">Carregando…</div></div>
@@ -973,8 +976,29 @@
       toast(`Tempos atualizados: ${num(linhas.length - 1)} rotas.`, 'ok'); mostrarTempos();
     } catch (e) { erro(e, 'Importar tempos'); }
   }
+  async function mostrarCercas() {
+    const box = $('#cercasBox'); if (!box) return;
+    const { data, error } = await sb.from('locais').select('*').order('nome');
+    if (error) { box.textContent = 'Não foi possível ler os locais: ' + error.message; return; }
+    box.className = '';
+    box.innerHTML = `<p><b>${num(data.length)}</b> locais</p><div class="tabela" style="max-height:320px;overflow:auto"><table><thead><tr><th>Local</th><th>Raio</th><th>Sinônimos (ditado)</th><th>Mapa</th></tr></thead><tbody>
+      ${data.map(l => `<tr><td><b>${esc(l.nome)}</b></td><td>${l.raio_m} m</td><td class="quebra"><small>${esc((l.sinonimos || []).join(', '))}</small></td><td><a href="https://www.google.com/maps?q=${l.lat},${l.lng}" target="_blank" rel="noopener">ver ↗</a></td></tr>`).join('')}</tbody></table></div>`;
+  }
+  async function importarCercas(arq) {
+    try {
+      const J = JSON.parse(await arq.text());
+      const linhas = (Array.isArray(J) ? J : []).filter(c => c.id && c.centro?.length === 2 && c.nomes?.length).map(c => ({
+        id: String(c.id), nome: String(c.nomes[0]), sinonimos: [...new Set(c.nomes.slice(1).map(String))], lat: +c.centro[0], lng: +c.centro[1], raio_m: Math.round(+c.raio_m || 30), ativo: true, updated_at: new Date().toISOString() }));
+      if (!linhas.length) return toast('Arquivo sem locais no formato esperado (id, nomes, centro, raio_m).', 'erro');
+      if (!confirm(`Importar/atualizar ${linhas.length} locais com cerca?`)) return;
+      const { error } = await sb.from('locais').upsert(linhas, { onConflict: 'id' });
+      if (error) throw error;
+      toast(`${linhas.length} locais atualizados.`, 'ok'); mostrarCercas();
+    } catch (e) { erro(e, 'Importar cercas'); }
+  }
   VIEWS.cadastros.ligar = () => {
-    mostrarTempos();
+    mostrarTempos(); mostrarCercas();
+    $('#cercaArq')?.addEventListener('change', e => { if (e.target.files[0]) importarCercas(e.target.files[0]); e.target.value = ''; });
     $('#tempoArq')?.addEventListener('change', e => { if (e.target.files[0]) importarTempos(e.target.files[0]); e.target.value = ''; });
     $('#novoTipo')?.addEventListener('click', () => formTipo());
     $('#novoVei')?.addEventListener('click', () => formVeiculo());
