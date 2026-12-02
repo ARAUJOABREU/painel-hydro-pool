@@ -254,3 +254,14 @@ select.inl[data-campo=veiculo_id]{max-width:100px}
 .conf-massa input{min-width:180px}
 .folha-ref{color:var(--verde2);font-weight:700;white-space:nowrap}
 .folha-ref a{text-decoration:none}
+/* separação folha × app */
+.abas-fonte{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.abas-fonte .aba{border:1px solid #d9cec6;background:#fff;border-radius:10px;padding:8px 14px;font-weight:700;cursor:pointer;color:#4A3041;display:flex;flex-direction:column;align-items:flex-start;font-size:13px}
+.abas-fonte .aba small{font-weight:500;color:#8a7d84;font-size:11px}
+.abas-fonte .aba.ativa{background:#4A3041;color:#fff;border-color:#4A3041}
+.abas-fonte .aba.ativa small{color:#e8dde3}
+.seg-vis .seg-b{padding:8px 12px;font-size:12px}
+.pass-l{padding:2px 0;font-size:12px}
+.pass-l + .pass-l{border-top:1px dashed #e4dad2}
+.painel h4{margin:6px 0;font-size:12px;color:#6f6268}
+.seg-vis .seg-b.on{background:#4A3041;color:#fff}

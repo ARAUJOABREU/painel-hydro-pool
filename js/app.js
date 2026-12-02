@@ -63,7 +63,7 @@
     user: null, perfil: null, papel: 'leitor',
     motoristas: [], veiculos: [], tipos: [], demandas: [], horas: [], perfis: [], folhas: [],
     view: 'geral',
-    f: { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' },
+    f: { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '', registro: '' },
     sort: { col: 'data', dir: -1 }, page: 0, porPagina: 50, sel: new Set(),
     dist: { data: hojeISO(), canal: '', atrasadas: true },
     he: { mes: 'todos', motorista: '' },
@@ -156,6 +156,9 @@
   function mesesDisponiveis(lista, campo = 'data') {
     return [...new Set(lista.map(x => mesDe(x[campo])).filter(Boolean))].sort().reverse();
   }
+  // de onde veio o lançamento: folha digitalizada, app do motorista ou planilha/painel
+  const fonteDe = d => d.origem_registro === 'app' ? 'app' : (d.origem_registro === 'folha' || d.folha_id) ? 'folha' : 'outros';
+  const FONTES = { folha: '📄 Folha digitalizada', app: '📱 App do POOL', outros: '🗂 Planilha / painel' };
   function filtrar(lista = S.demandas, f = S.f) {
     const b = semAcento(f.busca);
     return lista.filter(d => {
@@ -167,6 +170,7 @@
       if (f.motorista && (f.motorista === '__sem' ? d.motorista_id : d.motorista_id !== f.motorista)) return false;
       if (f.gerencia && (d.gerencia || d.area || '') !== f.gerencia) return false;
       if (f.atendimento && atend(d) !== f.atendimento) return false;
+      if (f.registro && fonteDe(d) !== f.registro) return false;
       if (b) {
         const txt = semAcento([d.origem, d.destino, d.rota, d.gerencia, d.area, d.solicitante, d.observacao, nomeMot(d.motorista_id), codVei(d.veiculo_id), tipoDe(d.tipo_id)?.nome, d.status, atend(d), d.canal, d.folha_numero ? 'folha ' + d.folha_numero + ' ' + d.folha_numero : ''].join(' '));
         if (!b.split(/\s+/).every(p => txt.includes(p))) return false;
@@ -189,6 +193,7 @@
       <label>Status<select data-f="status">${opcoes([['__abertos', '— Em aberto —'], ...STATUS.map(s => [s, s])], f.status)}</select></label>
       <label>Motorista<select data-f="motorista">${opcoes([['__sem', '— Sem motorista —'], ...S.motoristas.map(m => [m.id, m.nome])], f.motorista)}</select></label>
       <label>Atendimento<select data-f="atendimento">${opcoes(ATENDIMENTOS.map(a => [a, a]), f.atendimento)}</select></label>
+      <label>Lançamento<select data-f="registro">${opcoes(Object.entries(FONTES), f.registro)}</select></label>
       <label>Gerência/Área<select data-f="gerencia">${opcoes(ger.map(g => [g, g]), f.gerencia, 'Todas')}</select></label>
       <label>Buscar<input type="search" data-f="busca" value="${esc(f.busca)}" placeholder="origem, destino, nº da folha…"></label>
       <button class="btn claro" id="limparFiltros" type="button">Limpar</button>${extra}
@@ -207,7 +212,7 @@
       S.f.dia = b.dataset.dia ? new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) : '';
       S.page = 0; render(true);
     }));
-    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '' }; S.page = 0; render(); });
+    $('#limparFiltros')?.addEventListener('click', () => { S.f = { mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: '', registro: '' }; S.page = 0; render(); });
   }
 
   // ===================================================================
@@ -258,8 +263,10 @@
     const totH = H.reduce((s, h) => s + Number(h.horas || 0), 0);
     const corTipo = id => tipoDe(id)?.cor || '#bbb';
     return `
-      <div class="topo"><div><h1>Visão Geral</h1><p class="sub">Indicadores consolidados de todas as demandas · atualizado em tempo real</p></div></div>
+      <div class="topo"><div><h1>Visão Geral</h1><p class="sub">Indicadores consolidados de todas as demandas · atualizado em tempo real</p></div>
+        <div class="seg seg-vis" role="group" aria-label="Folha e app">${[['juntos', 'Folha + App juntos'], ['separados', 'Folha e App separados']].map(([k, t]) => `<button type="button" class="seg-b ${(S.visGeral || 'juntos') === k ? 'on' : ''}" data-vis="${k}">${t}</button>`).join('')}</div></div>
       ${barraFiltros()}
+      ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
       <div class="cards">
         <div class="card"><small>Demandas</small><b>${num(L.length)}</b><em>${S.f.dia ? fmtData(S.f.dia) : S.f.mes === 'todos' ? 'todo o período' : fmtMes(S.f.mes)}</em></div>
         <div class="card c5"><small>Em aberto</small><b>${num(abertos.length)}</b><em>${num(semMot)} sem motorista</em></div>
@@ -280,7 +287,55 @@
       </div>
       <div class="painel"><h3>Evolução mensal <span>últimos 14 meses do filtro</span></h3>${colunasMes(L)}</div>`;
   };
-  VIEWS.geral.ligar = () => { ligarFiltros(); ligarBarras(); };
+  VIEWS.geral.ligar = () => {
+    ligarFiltros(); ligarBarras();
+    $$('[data-vis]').forEach(b => b.addEventListener('click', () => { S.visGeral = b.dataset.vis; try { localStorage.setItem('painel-vis', S.visGeral); } catch { } render(true); }));
+    $$('[data-irfonte]').forEach(b => b.addEventListener('click', () => ir(b.dataset.irfonte)));
+  };
+  try { S.visGeral = localStorage.getItem('painel-vis') || 'juntos'; } catch { S.visGeral = 'juntos'; }
+
+  // ---------- indicadores do POOL Interno por origem (folha × app) ----------
+  const minutosEntre = (a, b) => { if (!a || !b) return null; const [h1, m1] = a.split(':').map(Number), [h2, m2] = b.split(':').map(Number); const d = h2 * 60 + m2 - (h1 * 60 + m1); return d >= 0 && d < 240 ? d : null; };
+  const viagensDe = rows => { const m = new Map(); rows.forEach(d => { const k = d.viagem_id || d.id; if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return [...m.values()]; };
+  function indicadores(rows) {
+    const V = viagensDe(rows);
+    const esp = rows.map(d => minutosEntre(d.hora, d.hora_fim)).filter(x => x != null);
+    const hy = rows.filter(d => d.vinculo === 'Hydro').length, te = rows.filter(d => d.vinculo === 'Terceiro').length;
+    return {
+      viagens: V.length, passageiros: rows.length, media: V.length ? rows.length / V.length : 0,
+      paradas: V.reduce((s, v) => s + new Set(v.map(d => d.destino)).size, 0),
+      folhas: new Set(rows.map(d => d.folha_numero || d.folha_id).filter(Boolean)).size,
+      motoristas: new Set(rows.map(d => d.motorista_id).filter(Boolean)).size,
+      espera: esp.length ? esp.reduce((a, b) => a + b, 0) / esp.length : null, nEspera: esp.length, hy, te
+    };
+  }
+  const dec = (x, c = 1) => x == null ? '—' : x.toFixed(c).replace('.', ',');
+  function cardsIndicadores(I, rot = '') {
+    return `<div class="cards">
+      <div class="card"><small>Viagens${rot}</small><b>${num(I.viagens)}</b><em>${num(I.folhas)} folha(s) · ${num(I.motoristas)} motorista(s)</em></div>
+      <div class="card c3"><small>Passageiros</small><b>${num(I.passageiros)}</b><em>média de ${dec(I.media)} por viagem</em></div>
+      <div class="card c5"><small>Destinos atendidos</small><b>${num(I.paradas)}</b><em>paradas</em></div>
+      <div class="card c2"><small>Espera média</small><b>${I.espera == null ? '—' : dec(I.espera) + ' min'}</b><em>da solicitação até o POOL chegar · ${num(I.nEspera)} registros</em></div>
+      <div class="card c4"><small>Hydro × Terceiro</small><b>${num(I.hy)} × ${num(I.te)}</b><em>${I.passageiros ? num(I.hy / I.passageiros * 100) + '% Hydro' : '—'}</em></div>
+    </div>`;
+  }
+  function comparaFontes(L) {
+    const pool = L.filter(d => d.canal === 'POOL Interno');
+    const lin = k => { const I = indicadores(pool.filter(d => fonteDe(d) === k)); return `<tr><td><b>${FONTES[k]}</b></td><td>${num(I.viagens)}</td><td>${num(I.passageiros)}</td><td>${dec(I.media)}</td><td>${num(I.folhas)}</td><td>${I.espera == null ? '—' : dec(I.espera) + ' min'}</td><td>${num(I.hy)} / ${num(I.te)}</td><td>${k !== 'outros' ? `<button class="btn claro mini" data-irfonte="${k === 'folha' ? 'folhas' : 'app'}">Abrir</button>` : ''}</td></tr>`; };
+    return `<div class="painel"><h3>POOL Interno por origem do lançamento <span>folha e app separados</span></h3>
+      <div class="tabela"><table><thead><tr><th>Origem</th><th>Viagens</th><th>Passageiros</th><th>Pass./viagem</th><th>Folhas</th><th>Espera média</th><th>Hydro / Terceiro</th><th></th></tr></thead>
+      <tbody>${['folha', 'app', 'outros'].map(lin).join('')}</tbody></table></div>
+      <div class="grid g3" style="margin-top:10px">${['folha', 'app'].map(k => `<div><h4>${FONTES[k]} · por dia</h4>${barras(contar(pool.filter(d => fonteDe(d) === k), d => d.data).sort((a, b) => b[0] < a[0] ? -1 : 1).slice(0, 10), { cor: k === 'app' ? '#43807A' : '#4A3041', rotulo: fmtData })}</div>`).join('')}
+        <div><h4>Passageiros por origem</h4>${barras(contar(pool, d => fonteDe(d)), { cor: '#B95946', rotulo: k => FONTES[k] })}</div></div></div>`;
+  }
+  function graficosFonte(rows, porViagem) {
+    const V = viagensDe(rows);
+    return `<div class="grid g3">
+      <div class="painel"><h3>${porViagem ? 'Viagens' : 'Lançamentos'} por motorista</h3>${barras(contar(porViagem ? V.map(v => v[0]) : rows, d => d.motorista_id || ''), { cor: '#4A3041', rotulo: k => nomeMot(k) || 'Sem motorista' })}</div>
+      <div class="painel"><h3>Passageiros por gerência</h3>${barras(contar(rows, d => d.area || d.gerencia || 'Não informada').slice(0, 15), { cor: '#43807A' })}</div>
+      <div class="painel"><h3>Rotas mais feitas</h3>${barras(contar(porViagem ? V.map(v => v[0]) : rows, d => [d.origem, d.destino].filter(Boolean).join(' → ') || '—').slice(0, 12), { cor: '#B95946' })}</div>
+    </div>`;
+  }
 
   // ---------- Demandas ----------
   const COLS = [
@@ -318,6 +373,7 @@
           ${ed ? '<button class="btn verde" id="novaDemanda">＋ Nova demanda</button><button class="btn" id="importar">⬆ Importar planilha</button><button class="btn claro" id="editarMassa">✎ Editar em massa</button>' : ''}
           <button class="btn claro" id="exportar">⬇ Exportar Excel</button>
         </div></div>
+      <div class="abas-fonte" role="tablist">${[['', 'Todos os lançamentos'], ...Object.entries(FONTES)].map(([k, t]) => `<button class="aba ${(S.f.registro || '') === k ? 'ativa' : ''}" data-fonte="${k}" role="tab">${t}<small>${num(S.demandas.filter(d => !k || fonteDe(d) === k).length)}</small></button>`).join('')}</div>
       ${barraFiltros()}
       ${cardsCanais()}
       ${ed && S.sel.size ? barraLote() : ''}
@@ -380,6 +436,7 @@
     $$('.card-canal').forEach(c => c.addEventListener('click', () => { S.f.canal = S.f.canal === c.dataset.canal ? '' : c.dataset.canal; S.page = 0; render(true); }));
     $('#novaDemanda')?.addEventListener('click', () => formDemanda());
     $('#editarMassa')?.addEventListener('click', editarEmMassa);
+    $$('[data-fonte]').forEach(b => b.addEventListener('click', () => { S.f.registro = b.dataset.fonte; S.page = 0; S.sel.clear(); render(true); }));
     $('#importar')?.addEventListener('click', abrirImportacao);
     $('#exportar').addEventListener('click', () => exportarDemandas(S._filtradas));
     $$('th[data-sort]').forEach(th => th.addEventListener('click', () => {
@@ -986,6 +1043,10 @@
         <div class="card c5"><small>Aguardando conferência</small><b>${pend}</b><em>lendo, em revisão ou com erro</em></div>
         <div class="card c3"><small>Salvas no POOL</small><b>${L.filter(f => f.status === 'Concluída').length}</b><em>${num(L.reduce((s, f) => s + (f.demandas_salvas || 0), 0))} viagens lançadas</em></div>
       </div>
+      <h2 style="margin-top:20px">Indicadores das folhas lançadas</h2>
+      ${barraFiltros()}
+      ${(() => { const R = filtrar(S.demandas, { ...S.f, registro: 'folha' }); return cardsIndicadores(indicadores(R)) + graficosFonte(R, false) + `<p><button class="btn claro" id="editarFolhasDem">✎ Editar lançamentos das folhas (${num(R.length)}) em Demandas</button></p>`; })()}
+      <h2>Arquivos enviados</h2>
       <div class="tabela"><table><thead><tr><th>Enviada em</th><th>Arquivo</th><th>Páginas</th><th>Datas / carros</th><th>Linhas lidas</th><th>Status</th><th>Viagens salvas</th><th></th></tr></thead><tbody>
       ${L.map(f => {
         const pags = f.conteudo?.paginas || [];
@@ -1002,31 +1063,61 @@
             ${ed ? `<button class="btn claro mini" data-excfolha="${f.id}" title="Excluir folha">🗑</button>` : ''}
           </div></td></tr>`;
       }).join('') || '<tr><td colspan="8" class="vazio">Nenhuma folha enviada ainda.</td></tr>'}
-      </tbody></table></div>
-      ${folhasDoApp()}`;
+      </tbody></table></div>`;
   };
+  // ===================================================================
+  // App do POOL (lançado pelo motorista no celular) — separado das folhas
+  // ===================================================================
+  VIEWS.app = () => {
+    const ed = podeEditar();
+    const R = filtrar(S.demandas, { ...S.f, registro: 'app' });
+    const V = viagensDe(R).sort((a, b) => (b[0].data || '').localeCompare(a[0].data || '') || (b[0].folha_numero || 0) - (a[0].folha_numero || 0) || (b[0].folha_linha || 0) - (a[0].folha_linha || 0));
+    S._appPag = Math.min(S._appPag || 0, Math.max(0, Math.ceil(V.length / 30) - 1));
+    const P = V.slice(S._appPag * 30, S._appPag * 30 + 30);
+    const h = x => x ? x.slice(0, 5) : '--:--';
+    return `<div class="topo"><div><h1>📱 App do POOL</h1><p class="sub">Viagens lançadas pelos motoristas no celular · <a href="motorista.html" target="_blank" rel="noopener">abrir o app</a></p></div></div>
+      ${barraFiltros()}
+      ${cardsIndicadores(indicadores(R), ' (embarques)')}
+      ${graficosFonte(R, true)}
+      ${folhasDoApp(R)}
+      <h2>Viagens</h2>
+      <div class="tabela"><table><thead><tr><th>Folha · linha</th><th>Data</th><th>Motorista / carro</th><th>Rota</th><th>Solicitou → chegou → destino</th><th>Passageiros</th><th></th></tr></thead><tbody>
+      ${P.map(v => { const d = v[0]; const dests = [...new Set(v.map(x => x.destino))]; return `<tr>
+        <td><b>Folha ${d.folha_numero || '?'}</b><br><small>linha ${d.folha_linha || '?'}</small></td><td>${fmtData(d.data)}</td>
+        <td>${esc(primeiroNome(nomeMot(d.motorista_id)) || '—')}<br><small>${esc(codVei(d.veiculo_id) || '')}</small></td>
+        <td class="quebra">${esc(d.origem || '?')} → ${esc(dests.join(', '))}</td>
+        <td>${h(d.hora)} → ${h(d.hora_fim)} → ≈${h(d.hora_destino)}${minutosEntre(d.hora, d.hora_fim) != null ? `<br><small>espera ${minutosEntre(d.hora, d.hora_fim)} min</small>` : ''}</td>
+        <td class="quebra">${v.map(x => `<div class="pass-l">👤 ${esc(x.solicitante || 'sem nome')} · <b>${esc(x.area || '—')}</b> · ${esc(x.vinculo || '—')}${dests.length > 1 ? ` · ${esc(x.destino)}` : ''} ${ed ? `<button class="btn claro mini" data-edpass="${x.id}" title="Editar este passageiro">✎</button>` : ''}</div>`).join('')}</td>
+        <td>${ed ? `<button class="btn claro mini" data-excviagem="${esc(d.viagem_id || d.id)}" title="Excluir a viagem inteira">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="vazio">Nenhuma viagem do app no filtro.</td></tr>'}
+      </tbody></table></div>
+      ${V.length > 30 ? `<div class="pag"><span>${num(V.length)} viagens</span><span class="acoes"><button class="btn claro mini" id="apAnt" ${S._appPag === 0 ? 'disabled' : ''}>‹ Anterior</button> página ${S._appPag + 1} de ${Math.ceil(V.length / 30)} <button class="btn claro mini" id="apProx" ${(S._appPag + 1) * 30 >= V.length ? 'disabled' : ''}>Próxima ›</button></span></div>` : ''}`;
+  };
+  VIEWS.app.ligar = () => {
+    ligarFiltros(); ligarBarras(); ligarFolhasApp();
+    $$('[data-edpass]').forEach(b => b.addEventListener('click', () => formDemanda(byId('demandas', b.dataset.edpass))));
+    $$('[data-excviagem]').forEach(b => b.addEventListener('click', () => excluirDemandas(S.demandas.filter(d => (d.viagem_id || d.id) === b.dataset.excviagem).map(d => d.id))));
+    $('#apAnt')?.addEventListener('click', () => { S._appPag--; render(true); });
+    $('#apProx')?.addEventListener('click', () => { S._appPag++; render(true); });
+  };
+  function ligarFolhasApp() {
+    $$('[data-verfolha]').forEach(b => b.addEventListener('click', () => {
+      S.f = { ...S.f, mes: 'todos', dia: '', canal: '', tipo: '', status: '', atendimento: '', motorista: '', gerencia: '', busca: 'folha ' + b.dataset.verfolha, registro: 'app' };
+      S.page = 0; ir('demandas');
+    }));
+    $$('[data-excapp]').forEach(b => b.addEventListener('click', () => {
+      excluirDemandas(S.demandas.filter(d => d.origem_registro === 'app' && String(d.folha_numero) === b.dataset.excapp).map(d => d.id));
+    }));
+  }
   // folhas preenchidas pelo app do motorista (agrupadas pelo nº da folha)
-  function folhasDoApp() {
+  function folhasDoApp(base) {
     const G = new Map();
-    S.demandas.filter(d => d.origem_registro === 'app' && d.folha_numero).forEach(d => {
+    (base || S.demandas.filter(d => d.origem_registro === 'app')).filter(d => d.folha_numero).forEach(d => {
       const g = G.get(d.folha_numero) || { n: d.folha_numero, data: d.data, mot: d.motorista_id, vei: d.veiculo_id, v: [] };
       g.v.push(d); G.set(d.folha_numero, g);
     });
     const L = [...G.values()].sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.n - a.n);
     const hs = g => g.v.map(d => d.hora_fim || d.hora).filter(Boolean).sort();
-    // uma viagem = um embarque (mesma origem e horário); cada passageiro é uma linha; cada destino diferente é uma parada
-    const viagensDe = rows => { const m = new Map(); rows.forEach(d => { const k = d.viagem_id || d.id; if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return [...m.values()]; };
-    const todas = viagensDe(L.flatMap(g => g.v));
-    const nPass = todas.reduce((s, v) => s + v.length, 0);
-    const multi = todas.filter(v => new Set(v.map(d => d.destino)).size > 1).length;
-    const paradas = todas.reduce((s, v) => s + new Set(v.map(d => d.destino)).size, 0);
-    return `<h2 style="margin-top:26px">📱 Folhas do app do motorista</h2>
-      <p class="sub">Viagens lançadas pelo motorista no celular (<a href="motorista.html" target="_blank" rel="noopener">abrir o app</a>). Cada passageiro entra em Demandas como uma linha do POOL Interno, ligada à sua viagem.</p>
-      ${todas.length ? `<div class="cards">
-        <div class="card"><small>Viagens (embarques)</small><b>${num(todas.length)}</b><em>${num(L.length)} folha(s)</em></div>
-        <div class="card c3"><small>Passageiros transportados</small><b>${num(nPass)}</b><em>média de ${(nPass / todas.length).toFixed(1).replace('.', ',')} por viagem</em></div>
-        <div class="card c5"><small>Destinos atendidos (paradas)</small><b>${num(paradas)}</b><em>${num(multi)} viagem(ns) com mais de um destino</em></div>
-      </div>` : ''}
+    return `<h2>Folhas do app</h2>
       <div class="tabela"><table><thead><tr><th>Folha nº</th><th>Data</th><th>Motorista</th><th>Carro</th><th>Viagens</th><th>Passageiros</th><th>Paradas</th><th>Horário</th><th></th></tr></thead><tbody>
       ${L.map(g => { const h = hs(g); return `<tr>
         <td><b>Folha ${g.n}</b></td><td>${fmtData(g.data)}</td><td>${esc(nomeMot(g.mot) || '—')}</td><td>${esc(codVei(g.vei) || '—')}</td>
@@ -1037,14 +1128,8 @@
       </tbody></table></div>`;
   }
   VIEWS.folhas.ligar = () => {
-    $$('[data-verfolha]').forEach(b => b.addEventListener('click', () => {
-      Object.keys(S.f).forEach(k => { if (k !== 'mes') S.f[k] = ''; });
-      S.f.mes = 'todos'; S.f.busca = 'folha ' + b.dataset.verfolha; S.page = 0; ir('demandas');
-    }));
-    $$('[data-excapp]').forEach(b => b.addEventListener('click', () => {
-      const ids = S.demandas.filter(d => d.origem_registro === 'app' && String(d.folha_numero) === b.dataset.excapp).map(d => d.id);
-      excluirDemandas(ids);
-    }));
+    ligarFiltros(); ligarBarras();
+    $('#editarFolhasDem')?.addEventListener('click', () => { S.f.registro = 'folha'; S.page = 0; ir('demandas'); });
     const z = $('#soltar');
     if (z) {
       $('#folhaArq').addEventListener('change', e => enviarFolhas([...e.target.files]));
