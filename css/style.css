@@ -380,3 +380,28 @@ html[data-tema=escuro] .btn:not(.claro):not(.fantasma):not(.mini){background:#6b
 html[data-tema=escuro] .btn.verde{background:#2f7d67!important;color:#fff}
 html[data-tema=escuro] .side{min-height:100vh}
 .temas button{font-size:11px;padding:7px 2px}
+/* locais e cercas (mapa) */
+.locais-wrap{display:grid;grid-template-columns:1fr 360px;gap:14px;align-items:start}
+@media (max-width:1000px){.locais-wrap{grid-template-columns:1fr}}
+.mapa-p{padding:0;overflow:hidden;position:relative}
+#mapaLocais{height:calc(100vh - 170px);min-height:480px;border-radius:var(--raio)}
+.dica-mapa{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;background:#000c;color:#fff;padding:8px 14px;border-radius:8px;font-weight:700;font-size:13px}
+.lado-p{max-height:calc(100vh - 170px);overflow:auto;display:flex;flex-direction:column;gap:10px}
+.lado-p input[type=search]{padding:8px 10px;border:1px solid var(--borda-in);border-radius:8px;background:var(--sup);color:var(--texto)}
+.lista-locais{display:grid;gap:4px;max-height:240px;overflow:auto}
+.ll{all:unset;cursor:pointer;padding:6px 9px;border-radius:8px;border:1px solid var(--linha);display:flex;flex-direction:column}
+.ll small{color:var(--suave);font-size:11px}
+.ll.on{background:#fff4b3;border-color:#e0b100;color:#2b2026}
+.ll.inativo{opacity:.55}
+.ficha{display:grid;gap:8px;border-top:1px solid var(--linha);padding-top:10px}
+.ficha label{display:grid;gap:4px;font-size:12px;font-weight:700}
+.ficha input:not([type=checkbox]):not([type=range]){padding:8px 10px;border:1px solid var(--borda-in);border-radius:7px;background:var(--sup);color:var(--texto)}
+.etiquetas{display:flex;flex-wrap:wrap;gap:5px;border:1px solid var(--borda-in);border-radius:8px;padding:6px}
+.etiquetas span{background:var(--trilho);border-radius:999px;padding:3px 4px 3px 10px;font-size:12px;display:inline-flex;align-items:center;gap:3px}
+.etiquetas span button{border:0;background:transparent;cursor:pointer;color:var(--suave);font-size:11px}
+.etiquetas input{border:0!important;flex:1;min-width:120px;padding:4px!important;background:transparent!important}
+.botoes-f{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pulsa{box-shadow:0 0 0 3px #ffd40099}
+.leaflet-tooltip.rotulo-cerca{background:#000a;color:#fff;border:0;box-shadow:none;font-weight:700;font-size:11px;padding:1px 5px}
+.leaflet-tooltip.rotulo-cerca::before{display:none}
+.ficha label.chk{display:inline-flex;flex-direction:row;gap:5px;align-items:center;font-weight:600}

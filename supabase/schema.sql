@@ -361,3 +361,18 @@ create policy publico_total on public.locais for all to anon, authenticated usin
 grant select, insert, update, delete on public.locais to anon, authenticated; grant all on public.locais to service_role;
 alter table public.demandas add column if not exists chegada_gps boolean default false;
 -- (os 40 locais vêm do arquivo pool-cercas.json: painel → Cadastros → Importar cercas)
+
+-- ---------- cercas: contorno opcional, pares colados juntados e passagens do carro ----------
+alter table public.locais add column if not exists poligono jsonb;   -- [[lat,lng],...]; quando existe, vale no lugar do círculo
+-- (em 02/12/2026 os pares CTH/Diretoria, Oficina/GEMAN, Armazém/Almoxarifado, GEMIN/GEMMI, Usina/Automação,
+--  CMD/CDM, PS3/Mineroduto e PS1/PS2 viraram uma cerca só com todos os nomes; o segundo de cada par ficou ativo=false)
+create table if not exists public.passagens_cerca (
+  id uuid primary key, data date not null,
+  local_id text references public.locais(id) on delete set null, local_nome text,
+  motorista_id uuid references public.motoristas(id) on delete set null,
+  veiculo_id uuid references public.veiculos(id) on delete set null,
+  entrada timestamptz not null, saida timestamptz, permanencia_s int, sem_dados boolean default false,
+  origem text default 'app', created_at timestamptz default now());
+alter table public.passagens_cerca enable row level security;
+create policy publico_total on public.passagens_cerca for all to anon, authenticated using (true) with check (true);
+grant select, insert, update, delete on public.passagens_cerca to anon, authenticated; grant all on public.passagens_cerca to service_role;

@@ -102,14 +102,16 @@
 
   async function carregar() {
     $('#main').innerHTML = '<div class="carregando"><div><div class="spin"></div>Carregando dados…</div></div>';
-    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config] = await Promise.all([
+    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config, locais, passagens] = await Promise.all([
       buscarTudo('motoristas', 'nome'), buscarTudo('veiculos', 'codigo'), buscarTudo('tipos_demanda', 'nome'),
       buscarTudo('demandas', 'data'), buscarTudo('horas_extras', 'data'), SEM_LOGIN ? Promise.resolve([]) : buscarTudo('perfis', 'email'),
       buscarTudo('folhas', 'created_at').catch(() => []),
       buscarTudo('treinamentos', 'nome').catch(() => []),
-      sb.from('configuracoes').select('*').then(r => r.data || []).catch(() => [])
+      sb.from('configuracoes').select('*').then(r => r.data || []).catch(() => []),
+      buscarTudo('locais', 'nome').catch(() => []),
+      buscarTudo('passagens_cerca', 'entrada').catch(() => [])
     ]);
-    Object.assign(S, { motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config: Object.fromEntries(config.map(c => [c.chave, c.valor])) });
+    Object.assign(S, { locais, passagens, motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config: Object.fromEntries(config.map(c => [c.chave, c.valor])) });
     if (SEM_LOGIN) {
       S.papel = 'admin';
       $('#usuarioNome').textContent = 'Acesso aberto';
@@ -124,7 +126,7 @@
   }
 
   // ---------- Tempo real ----------
-  const TAB = { motoristas: 'motoristas', veiculos: 'veiculos', tipos_demanda: 'tipos', demandas: 'demandas', horas_extras: 'horas', perfis: 'perfis', folhas: 'folhas', treinamentos: 'treinamentos' };
+  const TAB = { motoristas: 'motoristas', veiculos: 'veiculos', tipos_demanda: 'tipos', demandas: 'demandas', horas_extras: 'horas', perfis: 'perfis', folhas: 'folhas', treinamentos: 'treinamentos', locais: 'locais', passagens_cerca: 'passagens' };
   function aplicar(tabela, tipo, novo, velho) {
     const k = TAB[tabela]; if (!k) return false;
     const lista = S[k];
@@ -1343,6 +1345,7 @@
       ${barraFiltros()}
       ${cardsIndicadores(indicadores(R), ' (embarques)')}
       ${graficosFonte(R, true)}
+      ${blocoGps(R)}
       ${folhasDoApp(R)}
       <h2>Viagens</h2>
       <div class="tabela"><table><thead><tr><th>Folha · linha</th><th>Data</th><th>Motorista / carro</th><th>Rota</th><th>Solicitou → chegou → destino</th><th>Passageiros</th><th></th></tr></thead><tbody>
@@ -1358,6 +1361,7 @@
   };
   VIEWS.app.ligar = () => {
     ligarFiltros(); ligarBarras(); ligarFolhasApp();
+    ligarGps(filtrar(S.demandas, { ...S.f, registro: 'app' })).catch(() => { });
     $$('[data-edpass]').forEach(b => b.addEventListener('click', () => formDemanda(byId('demandas', b.dataset.edpass))));
     $$('[data-excviagem]').forEach(b => b.addEventListener('click', () => excluirDemandas(S.demandas.filter(d => (d.viagem_id || d.id) === b.dataset.excviagem).map(d => d.id))));
     $('#apAnt')?.addEventListener('click', () => { S._appPag--; render(true); });
@@ -1372,6 +1376,263 @@
       excluirDemandas(S.demandas.filter(d => d.origem_registro === 'app' && String(d.folha_numero) === b.dataset.excapp).map(d => d.id));
     }));
   }
+  // ===================================================================
+  // GPS e cercas: indicadores da gestão (passagens do app do motorista)
+  // ===================================================================
+  const minDe = h => { if (!h) return null; const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+  const minTs = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+  const chv = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  function localDoNome(nome) {
+    const k = chv(nome); if (!k) return null;
+    return (S.locais || []).find(l => l.ativo && (chv(l.nome) === k || (l.sinonimos || []).some(x => chv(x) === k)));
+  }
+  function indicadoresGps(R) {
+    const datas = new Set(R.map(d => d.data));
+    const P = (S.passagens || []).filter(p => S.f.dia ? p.data === S.f.dia : S.f.mes === 'todos' ? true : mesDe(p.data) === S.f.mes);
+    // 1) tempo dentro de cada área
+    const porLocal = new Map();
+    P.filter(p => p.saida && !p.sem_dados && p.permanencia_s != null).forEach(p => { const x = porLocal.get(p.local_nome) || [0, 0]; x[0] += p.permanencia_s / 60; x[1]++; porLocal.set(p.local_nome, x); });
+    const area = [...porLocal.entries()].map(([k, [t, n]]) => [k, t / n, n]).sort((a, b) => b[1] - a[1]);
+    // 2) chegada digitada × cerca (origem): diferença entre a hora informada e a entrada do carro na cerca
+    const comp = [];
+    R.filter(d => d.hora_fim && d.veiculo_id).forEach(d => {
+      const L = localDoNome(d.origem); if (!L) return;
+      const alvo = minDe(d.hora_fim);
+      const cand = (S.passagens || []).filter(p => p.data === d.data && p.veiculo_id === d.veiculo_id && p.local_id === L.id)
+        .map(p => ({ p, dif: alvo - minTs(p.entrada) })).filter(x => Math.abs(x.dif) <= 30).sort((a, b) => Math.abs(a.dif) - Math.abs(b.dif))[0];
+      if (cand) comp.push({ d, dif: cand.dif });
+    });
+    const compV = [...new Map(comp.map(c => [c.d.viagem_id || c.d.id, c])).values()];
+    // 3) tempo entre viagens (mesmo carro e dia): chegada no destino → POOL chegar no próximo passageiro
+    const viag = viagensDe(R.filter(d => d.veiculo_id)).map(v => v[0]).sort((a, b) => (a.veiculo_id + a.data + (a.hora_fim || '')).localeCompare(b.veiculo_id + b.data + (b.hora_fim || '')));
+    const entre = [];
+    for (let i = 1; i < viag.length; i++) {
+      const a = viag[i - 1], b = viag[i];
+      if (a.veiculo_id !== b.veiculo_id || a.data !== b.data) continue;
+      const t = minDe(b.hora_fim) - minDe(a.hora_destino || a.hora_fim);
+      if (t >= 0 && t < 240) entre.push({ t, gps: !!a.chegada_gps });
+    }
+    // 4) tempo real por rota (chegada no destino registrada pelo GPS)
+    const rotas = new Map();
+    viagensDe(R).forEach(v => v.filter(d => d.chegada_gps && d.hora_fim && d.hora_destino).forEach(d => {
+      const t = minDe(d.hora_destino) - minDe(d.hora_fim); if (t < 0 || t > 180) return;
+      const k = chv(d.origem) + '|' + chv(d.destino); const x = rotas.get(k) || { o: d.origem, de: d.destino, s: 0, n: 0 }; x.s += t; x.n++; rotas.set(k, x);
+    }));
+    const media = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+    return { area, comp: compV, entre, rotas: [...rotas.entries()].map(([k, x]) => ({ k, ...x, m: x.s / x.n })).sort((a, b) => b.n - a.n), media, nPass: P.length };
+  }
+  function blocoGps(R) {
+    const G = indicadoresGps(R);
+    const difs = G.comp.map(c => c.dif), dentro2 = difs.filter(x => Math.abs(x) <= 2).length;
+    const entreM = G.media(G.entre.map(x => x.t));
+    return `<h2 class="secao"><i style="background:var(--c-interno)"></i>GPS e cercas <small>${num(G.nPass)} passagens registradas pelo app no período</small></h2>
+      <div class="cards">
+        <div class="card c3"><small>Chegada digitada × cerca</small><b>${difs.length ? dec(G.media(difs)) + ' min' : '—'}</b><em>${difs.length ? `${num(dentro2)} de ${num(difs.length)} viagens com até 2 min de diferença · positivo = digitou depois` : 'sem viagens com passagem na origem'}</em></div>
+        <div class="card c5"><small>Tempo entre viagens</small><b>${entreM == null ? '—' : dec(entreM) + ' min'}</b><em>da chegada no destino até o POOL chegar no próximo passageiro · ${num(G.entre.length)} intervalos</em></div>
+        <div class="card"><small>Rotas com tempo real (GPS)</small><b>${num(G.rotas.length)}</b><em>${num(G.rotas.reduce((a, r) => a + r.n, 0))} viagens com chegada pela cerca</em></div>
+      </div>
+      <div class="grid g2">
+        <div class="painel"><h3>Tempo dentro de cada área <span>média por passagem</span></h3>${G.area.length ? barras(G.area.map(([k, m, n]) => [k, m, n]), { cor: 'var(--c-interno)', valor: v => dec(v) + ' min', total: 0, limite: 15 }).replace(/<small>[^<]*%<\/small>/g, '') : '<div class="vazio">Ainda sem passagens com entrada e saída.</div>'}</div>
+        <div class="painel"><h3>Tempo real por rota × planilha ${podeEditar() && G.rotas.some(r => r.n >= 3) ? '<button class="btn claro mini" id="gpsTempos">Atualizar tempos com o GPS</button>' : ''}</h3>
+          ${G.rotas.length ? `<div class="tabela" style="max-height:330px;overflow:auto"><table><thead><tr><th>Rota</th><th>Viagens GPS</th><th>Média GPS</th><th>Planilha</th></tr></thead><tbody>
+          ${G.rotas.slice(0, 40).map(r => `<tr><td>${esc(r.o)} → ${esc(r.de)}</td><td>${num(r.n)}</td><td><b>${dec(r.m)} min</b></td><td data-tplan="${esc(r.k)}">…</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Ainda sem viagens com chegada registrada pela cerca.</div>'}</div>
+      </div>`;
+  }
+  async function ligarGps(R) {
+    const G = indicadoresGps(R);
+    if (!G.rotas.length) return;
+    const { data } = await sb.from('tempos_rota').select('origem,destino,minutos,viagens').in('origem', [...new Set(G.rotas.map(r => chv(r.o)))]);
+    const M = new Map((data || []).map(t => [t.origem + '|' + t.destino, t]));
+    $$('[data-tplan]').forEach(td => { const t = M.get(td.dataset.tplan); td.textContent = t ? `${dec(+t.minutos)} min (${num(t.viagens)})` : '—'; });
+    $('#gpsTempos')?.addEventListener('click', async () => {
+      const novas = G.rotas.filter(r => r.n >= 3).map(r => { const [o, d] = r.k.split('|'), t = M.get(r.k); const n0 = t ? +t.viagens : 0, m0 = t ? +t.minutos : 0;
+        return { origem: o, destino: d, minutos: Math.round((m0 * n0 + r.s) / (n0 + r.n) * 10) / 10, viagens: n0 + r.n, fonte: 'planilha + GPS do app', updated_at: new Date().toISOString() }; });
+      if (!confirm(`Atualizar o tempo médio de ${novas.length} rota(s) somando as viagens medidas pelo GPS?`)) return;
+      const { error } = await sb.from('tempos_rota').upsert(novas, { onConflict: 'origem,destino' });
+      if (error) return erro(error, 'Atualizar tempos');
+      toast('Tempos das rotas atualizados com o GPS.', 'ok'); render(true);
+    });
+  }
+
+  // ===================================================================
+  // Locais e cercas: mapa satélite para criar, nomear e ajustar as áreas
+  // ===================================================================
+  let LF = null;
+  function carregarLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (LF) return LF;
+    LF = new Promise((ok, falha) => {
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+      const js = document.createElement('script'); js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; js.onload = () => ok(window.L); js.onerror = () => falha(new Error('Não consegui abrir o mapa (sem internet?).')); document.head.appendChild(js);
+    });
+    return LF;
+  }
+  const distM = (a, b, c, d) => { const R = 6371000, r = x => x * Math.PI / 180, dl = r(c - a), dg = r(d - b); const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  VIEWS.locais = () => `
+    <div class="topo"><div><h1>Locais e cercas</h1><p class="sub">Áreas usadas pelo GPS do app (origem, chegada e passagens) e nomes usados no ditado · clique num local para editar</p></div>
+      <div class="acoes">${podeEditar() ? `<button class="btn verde" id="novoLocal">＋ Novo local</button>
+        <label class="btn claro" style="cursor:pointer">⬆ Importar KML/JSON<input type="file" id="impLocais" accept=".kml,.json" hidden></label>` : ''}
+        <button class="btn claro" id="expKml">⬇ KML</button><button class="btn claro" id="expJson">⬇ JSON</button></div></div>
+    <div class="locais-wrap">
+      <div class="painel mapa-p"><div id="mapaLocais"></div><div id="dicaMapa" class="dica-mapa" hidden></div></div>
+      <div class="painel lado-p"><div id="avisosLocais"></div><input type="search" id="buscaLocal" placeholder="Procurar local ou apelido…"><div id="listaLocais"></div><div id="fichaLocal"></div></div>
+    </div>`;
+  VIEWS.locais.ligar = async () => {
+    const ed = podeEditar();
+    let L;
+    try { L = await carregarLeaflet(); } catch (e) { $('#mapaLocais').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
+    const mapa = L.map('mapaLocais', { zoomControl: true });
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa);
+    const camada = L.layerGroup().addTo(mapa);
+    let sel = null, modo = null, desenho = [], temp = null;
+    const ativos = () => (S.locais || []).filter(l => l.ativo);
+    const forma = l => Array.isArray(l.poligono) && l.poligono.length >= 3;
+    function conflitos() {
+      const A = ativos(), dono = new Map(), rep = [], sob = [];
+      A.forEach(l => [l.nome, ...(l.sinonimos || [])].forEach(n => { const k = chv(n); if (!k) return; if (dono.has(k) && dono.get(k).id !== l.id) rep.push([n, dono.get(k).nome, l.nome]); else dono.set(k, l); }));
+      for (let i = 0; i < A.length; i++) for (let j = i + 1; j < A.length; j++) {
+        const a = A[i], b = A[j], d = distM(a.lat, a.lng, b.lat, b.lng);
+        if (!forma(a) && !forma(b) && d < a.raio_m + b.raio_m) sob.push([a.nome, b.nome, Math.round(a.raio_m + b.raio_m - d)]);
+      }
+      return { rep, sob };
+    }
+    function pintar(ajustar) {
+      camada.clearLayers();
+      ativos().forEach(l => {
+        const cor = sel?.id === l.id ? '#ffd400' : '#22d3ee';
+        const f = forma(l) ? L.polygon(l.poligono, { color: cor, weight: 2, fillOpacity: .18 }) : L.circle([l.lat, l.lng], { radius: l.raio_m, color: cor, weight: 2, fillOpacity: .18 });
+        f.bindTooltip(l.nome, { permanent: true, direction: 'center', className: 'rotulo-cerca' }).on('click', () => selecionar(l.id)).addTo(camada);
+        if (sel?.id === l.id && ed) {
+          const m = L.marker([l.lat, l.lng], { draggable: true, title: 'Arraste para mover' }).addTo(camada);
+          m.on('dragend', () => { const p = m.getLatLng(); sel.lat = +p.lat.toFixed(6); sel.lng = +p.lng.toFixed(6); sujo(); pintar(); });
+        }
+      });
+      if (temp) camada.addLayer(temp);
+      if (ajustar && ativos().length) mapa.fitBounds(L.latLngBounds(ativos().map(l => [l.lat, l.lng])).pad(.08));
+      const C = conflitos();
+      $('#avisosLocais').innerHTML = (C.rep.length ? `<div class="aviso erro"><b>Apelido em mais de um local:</b> ${C.rep.map(([n, a, b]) => `"${esc(n)}" (${esc(a)} e ${esc(b)})`).join('; ')}</div>` : '') +
+        (C.sob.length ? `<div class="aviso"><b>Cercas que se sobrepõem:</b> ${C.sob.map(([a, b, m]) => `${esc(a)} × ${esc(b)} (${m} m)`).join('; ')}</div>` : '');
+      lista();
+    }
+    function lista() {
+      const q = chv($('#buscaLocal').value);
+      const P7 = new Map(); (S.passagens || []).forEach(p => P7.set(p.local_id, (P7.get(p.local_id) || 0) + 1));
+      $('#listaLocais').innerHTML = `<div class="lista-locais">${(S.locais || []).filter(l => !q || chv(l.nome).includes(q) || (l.sinonimos || []).some(x => chv(x).includes(q))).sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome))
+        .map(l => `<button type="button" class="ll ${sel?.id === l.id ? 'on' : ''} ${l.ativo ? '' : 'inativo'}" data-loc="${esc(l.id)}"><b>${esc(l.nome)}</b><small>${forma(l) ? 'contorno' : l.raio_m + ' m'} · ${(l.sinonimos || []).length} apelido(s)${P7.get(l.id) ? ` · ${P7.get(l.id)} passagem(ns)` : ''}${l.ativo ? '' : ' · inativo'}</small></button>`).join('')}</div>`;
+      $$('[data-loc]').forEach(b => b.addEventListener('click', () => selecionar(b.dataset.loc, true)));
+    }
+    let alterado = false;
+    const sujo = () => { alterado = true; const b = $('#salvarLocal'); if (b) b.classList.add('pulsa'); };
+    function selecionar(id, voar) {
+      if (alterado && sel && !confirm('Há alterações não salvas neste local. Descartar?')) return;
+      alterado = false; modo = null; desenho = []; temp = null;
+      sel = id ? { ...(S.locais.find(l => l.id === id)) } : null;
+      if (sel) sel.sinonimos = [...(sel.sinonimos || [])];
+      if (sel && voar) mapa.flyTo([sel.lat, sel.lng], Math.max(mapa.getZoom(), 17), { duration: .5 });
+      ficha(); pintar();
+    }
+    function ficha() {
+      const f = $('#fichaLocal');
+      if (!sel) { f.innerHTML = '<div class="vazio">Selecione um local no mapa ou na lista.</div>'; return; }
+      const pas = (S.passagens || []).filter(p => p.local_id === sel.id);
+      const perm = pas.filter(p => p.permanencia_s != null && !p.sem_dados);
+      f.innerHTML = `<div class="ficha">
+        <label>Nome oficial<input id="lfNome" value="${esc(sel.nome)}" ${ed ? '' : 'disabled'}></label>
+        <label>Outros nomes / apelidos <small>(Enter para adicionar)</small></label>
+        <div class="etiquetas">${sel.sinonimos.map((n, i) => `<span>${esc(n)}${ed ? `<button type="button" data-tx="${i}" aria-label="Remover">✕</button>` : ''}</span>`).join('')}${ed ? '<input id="lfApelido" placeholder="novo apelido…">' : ''}</div>
+        ${forma(sel) ? `<p class="sub">Área desenhada com ${sel.poligono.length} pontos.</p>` : `<label>Raio da cerca: <b id="lfRaioV">${sel.raio_m} m</b><input type="range" id="lfRaio" min="10" max="300" step="1" value="${sel.raio_m}" ${ed ? '' : 'disabled'}></label>`}
+        ${ed ? `<div class="botoes-f">
+          <button type="button" class="btn claro mini" id="lfDesenhar">${modo === 'desenho' ? '✔ Concluir contorno' : '✏ Desenhar contorno'}</button>
+          ${forma(sel) ? '<button type="button" class="btn claro mini" id="lfCirculo">◯ Voltar para círculo</button>' : ''}
+          <label class="chk"><input type="checkbox" id="lfAtivo" ${sel.ativo ? 'checked' : ''}> ativo</label></div>
+          ${modo === 'desenho' ? `<div class="aviso">Clique no mapa para marcar os cantos da área (${desenho.length} ponto(s)). Depois clique em <b>Concluir contorno</b>.</div>` : ''}
+          <div class="botoes-f"><button type="button" class="btn verde" id="salvarLocal">Salvar local</button><button type="button" class="btn claro" id="cancelaLocal">Cancelar</button></div>` : ''}
+        <p class="sub">📍 ${num(pas.length)} passagem(ns) registradas${perm.length ? ` · permanência média ${dec(perm.reduce((a, p) => a + p.permanencia_s, 0) / perm.length / 60)} min` : ''} · <a href="https://www.google.com/maps?q=${sel.lat},${sel.lng}" target="_blank" rel="noopener">abrir no Google Maps ↗</a></p></div>`;
+      if (!ed) return;
+      $('#lfNome').oninput = e => { sel.nome = e.target.value; sujo(); };
+      $('#lfApelido').onkeydown = e => {
+        if (e.key !== 'Enter') return; e.preventDefault();
+        const v = e.target.value.trim().toLowerCase(); if (!v) return;
+        const dono = ativos().find(l => l.id !== sel.id && (chv(l.nome) === chv(v) || (l.sinonimos || []).some(x => chv(x) === chv(v))));
+        if (dono && !confirm(`"${v}" já é apelido de ${dono.nome}. Adicionar mesmo assim?`)) return;
+        if (!sel.sinonimos.some(x => chv(x) === chv(v))) sel.sinonimos.push(v); sujo(); ficha(); $('#lfApelido').focus();
+      };
+      $$('[data-tx]').forEach(b => b.onclick = () => { sel.sinonimos.splice(+b.dataset.tx, 1); sujo(); ficha(); });
+      $('#lfRaio')?.addEventListener('input', e => { sel.raio_m = +e.target.value; $('#lfRaioV').textContent = sel.raio_m + ' m'; sujo(); pintar(); });
+      $('#lfAtivo').onchange = e => { sel.ativo = e.target.checked; sujo(); };
+      $('#lfDesenhar').onclick = () => {
+        if (modo === 'desenho') { if (desenho.length >= 3) { sel.poligono = desenho.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]); const c = desenho.reduce((a, p) => [a[0] + p[0] / desenho.length, a[1] + p[1] / desenho.length], [0, 0]); sel.lat = +c[0].toFixed(6); sel.lng = +c[1].toFixed(6); sujo(); } else toast('Marque pelo menos 3 pontos.', 'erro'); modo = null; desenho = []; temp = null; }
+        else { modo = 'desenho'; desenho = []; }
+        ficha(); pintar();
+      };
+      $('#lfCirculo')?.addEventListener('click', () => { sel.poligono = null; sujo(); ficha(); pintar(); });
+      $('#cancelaLocal').onclick = () => { alterado = false; selecionar(sel.novo ? null : sel.id); };
+      $('#salvarLocal').onclick = async () => {
+        if (!sel.nome.trim()) return toast('Informe o nome do local.', 'erro');
+        const id = sel.id || chv(sel.nome).toLowerCase().replace(/[^a-z0-9]+/g, '') || 'local' + Date.now();
+        const reg = { id, nome: sel.nome.trim(), sinonimos: [...new Set(sel.sinonimos.map(x => x.trim()).filter(Boolean))], lat: sel.lat, lng: sel.lng, raio_m: Math.round(sel.raio_m), poligono: forma(sel) ? sel.poligono : null, ativo: sel.ativo !== false, updated_at: new Date().toISOString() };
+        if (sel.novo && S.locais.some(l => l.id === id)) return toast('Já existe um local com esse identificador; mude o nome.', 'erro');
+        const { data, error } = await sb.from('locais').upsert(reg, { onConflict: 'id' }).select();
+        if (error) return erro(error, 'Salvar local');
+        const i = S.locais.findIndex(l => l.id === id); if (i >= 0) S.locais[i] = data[0]; else S.locais.push(data[0]);
+        alterado = false; toast('Local salvo. O app passa a usar na próxima abertura.', 'ok'); selecionar(id);
+      };
+    }
+    mapa.on('click', e => {
+      if (modo === 'desenho') { desenho.push([e.latlng.lat, e.latlng.lng]); temp = L.polygon(desenho, { color: '#ffd400', dashArray: '4 4' }); ficha(); pintar(); return; }
+      if (modo === 'novo') {
+        modo = null; $('#dicaMapa').hidden = true;
+        sel = { novo: true, id: null, nome: 'Novo local', sinonimos: [], lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6), raio_m: 30, poligono: null, ativo: true };
+        alterado = true; ficha(); pintar(); $('#lfNome')?.select();
+      }
+    });
+    $('#novoLocal')?.addEventListener('click', () => { if (alterado && !confirm('Descartar alterações?')) return; alterado = false; sel = null; modo = 'novo'; ficha(); const d = $('#dicaMapa'); d.textContent = 'Clique no mapa onde fica o novo local.'; d.hidden = false; });
+    $('#buscaLocal').addEventListener('input', lista);
+    // exportar
+    const baixar = (nome, txt, tipo) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: tipo })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+    const xml = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const circulo = (l, n = 36) => Array.from({ length: n + 1 }, (_, i) => { const a = i / n * 2 * Math.PI, dy = l.raio_m * Math.cos(a) / 111320, dx = l.raio_m * Math.sin(a) / (111320 * Math.cos(l.lat * Math.PI / 180)); return [l.lat + dy, l.lng + dx]; });
+    $('#expJson').addEventListener('click', () => baixar('pool-cercas.json', JSON.stringify(ativos().map(l => ({ id: l.id, nomes: [l.nome, ...(l.sinonimos || [])], centro: [l.lat, l.lng], raio_m: l.raio_m, poligono: forma(l) ? l.poligono : null })), null, 1), 'application/json'));
+    $('#expKml').addEventListener('click', () => baixar('pool-cercas.kml', `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>POOL - Cercas dos locais</name>\n` +
+      ativos().map(l => `<Placemark><name>${xml(l.nome)}</name><description>Também chamado de: ${xml((l.sinonimos || []).join(', '))}</description><ExtendedData><Data name="id"><value>${xml(l.id)}</value></Data><Data name="nome"><value>${xml(l.nome)}</value></Data><Data name="apelidos"><value>${xml((l.sinonimos || []).join(' | '))}</value></Data><Data name="raio_m"><value>${l.raio_m}</value></Data></ExtendedData><MultiGeometry><Point><coordinates>${l.lng},${l.lat},0</coordinates></Point><Polygon><outerBoundaryIs><LinearRing><coordinates>${(forma(l) ? [...l.poligono, l.poligono[0]] : circulo(l)).map(([a, b]) => `${b.toFixed(6)},${a.toFixed(6)},0`).join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon></MultiGeometry></Placemark>`).join('\n') + '\n</Document></kml>', 'application/vnd.google-earth.kml+xml'));
+    // importar
+    $('#impLocais')?.addEventListener('change', async e => {
+      const arq = e.target.files[0]; e.target.value = ''; if (!arq) return;
+      try {
+        const txt = await arq.text(); let regs = [];
+        if (/\.json$/i.test(arq.name)) {
+          regs = JSON.parse(txt).filter(c => c.id && c.centro?.length === 2 && c.nomes?.length).map(c => ({ id: String(c.id), nome: String(c.nomes[0]), sinonimos: [...new Set(c.nomes.slice(1).map(String))], lat: +c.centro[0], lng: +c.centro[1], raio_m: Math.round(+c.raio_m || 30), poligono: Array.isArray(c.poligono) && c.poligono.length >= 3 ? c.poligono : null }));
+        } else {
+          const D = new DOMParser().parseFromString(txt, 'text/xml'), por = new Map();
+          [...D.getElementsByTagName('Placemark')].forEach(pm => {
+            const dado = n => [...pm.getElementsByTagName('Data')].find(x => x.getAttribute('name') === n)?.textContent.trim();
+            const nome = dado('nome') || pm.getElementsByTagName('name')[0]?.textContent.trim(); if (!nome) return;
+            const id = dado('id') || chv(nome).toLowerCase().replace(/[^a-z0-9]+/g, '');
+            const r = por.get(id) || { id, nome, sinonimos: (dado('apelidos') || '').split('|').map(x => x.trim()).filter(x => x && chv(x) !== chv(nome)), raio_m: Math.round(+dado('raio_m') || 30), poligono: null };
+            const pt = pm.getElementsByTagName('Point')[0]?.getElementsByTagName('coordinates')[0]?.textContent.trim();
+            if (pt) { const [lng, lat] = pt.split(',').map(Number); r.lat = lat; r.lng = lng; }
+            const pol = pm.getElementsByTagName('Polygon')[0]?.getElementsByTagName('coordinates')[0]?.textContent.trim();
+            if (pol && !dado('raio_m')) r.poligono = pol.split(/\s+/).map(x => x.split(',').map(Number)).map(([lng, lat]) => [lat, lng]);
+            if (pol && r.lat == null) { const P = pol.split(/\s+/).map(x => x.split(',').map(Number)); r.lat = P.reduce((a, p) => a + p[1], 0) / P.length; r.lng = P.reduce((a, p) => a + p[0], 0) / P.length; }
+            por.set(id, r);
+          });
+          regs = [...por.values()].filter(r => r.lat != null);
+        }
+        if (!regs.length) return toast('Não encontrei locais no arquivo.', 'erro');
+        const novos = regs.filter(r => !S.locais.some(l => l.id === r.id)).length;
+        if (!confirm(`Importar ${regs.length} locais (${novos} novos, ${regs.length - novos} atualizados)? Locais que juntamos (inativos) continuam como estão.`)) return;
+        const linhas = regs.map(r => ({ ...r, ativo: S.locais.find(l => l.id === r.id)?.ativo ?? true, updated_at: new Date().toISOString() }));
+        const { data, error } = await sb.from('locais').upsert(linhas, { onConflict: 'id' }).select();
+        if (error) throw error;
+        data.forEach(d => { const i = S.locais.findIndex(l => l.id === d.id); if (i >= 0) S.locais[i] = d; else S.locais.push(d); });
+        toast(`${data.length} locais importados.`, 'ok'); pintar(true);
+      } catch (er) { erro(er, 'Importar locais'); }
+    });
+    ficha(); pintar(true);
+    setTimeout(() => mapa.invalidateSize(), 200);
+  };
+
   // folhas preenchidas pelo app do motorista (agrupadas pelo nº da folha)
   function folhasDoApp(base) {
     const G = new Map();
@@ -1944,6 +2205,9 @@
     window.scrollTo(0, 0);
   }
   function render(manterScroll) {
+    // no mapa de cercas não redesenha a tela a cada mudança (perderia o que está sendo editado)
+    if (S.view === 'locais' && $('#mapaLocais') && !S._redesenharLocais) return;
+    S._redesenharLocais = false;
     const y = window.scrollY;
     const tabela = $('.tabela'); const ty = tabela?.scrollTop;
     const foco = document.activeElement?.dataset?.f; const pos = document.activeElement?.selectionStart;
