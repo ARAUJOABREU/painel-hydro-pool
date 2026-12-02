@@ -296,7 +296,9 @@
       <div class="card ditar">
         <button type="button" class="btn roxo" id="abrirDitar">🎙 Ditar a viagem inteira</button>
         <div id="ditarBox" hidden>
-          <p class="dica">Fale tudo de uma vez. Ex.: <i>"Viagem da Usina para a Oficina, solicitou às 10 e 15, cheguei às 10 e 20, 3 passageiros da GEMIN, todos Hydro"</i>. Nomes são opcionais.</p>
+          <div class="dica"><b>Como falar:</b> rota, horários e depois cada pessoa começando com a palavra <b>"passageiro"</b>.<br>
+            <i>"Da Usina para a Oficina, solicitou 10 e 15, cheguei 10 e 20, <b>passageiro</b> João Augusto GEMIN Hydro, <b>passageiro</b> Mário GAINF terceiro"</i><br>
+            Sem nomes: <i>"… 3 passageiros, todos da GEMIN, todos Hydro"</i>.</div>
           <textarea id="ditoTxt" rows="4" placeholder="O que você falar aparece aqui. Também dá para digitar ou usar o microfone do teclado."></textarea>
           <div class="duo"><button type="button" class="btn claro" id="falarDitado">🎤 Falar</button><button type="button" class="btn" id="entenderDitado">✔ Preencher</button></div>
           <div id="ditoRes"></div>
@@ -392,42 +394,51 @@
       rec.onerror = () => toast('Não consegui ouvir. Tente de novo ou digite.');
       rec.start(); $('#falarDitado').textContent = '⏹ Parar'; $('#falarDitado').classList.add('ouvindo');
     };
-    $('#entenderDitado').onclick = async () => {
+    // aplica no formulário o que foi entendido (pelo celular ou pela IA)
+    function aplicarDitado(r, texto, fonte) {
+      const P = (r.passageiros || []).filter(Boolean);
+      const N = { ...F };
+      if (r.origem) N.origem = r.origem;
+      if (r.destino) N.destino = r.destino;
+      if (r.hora_solicitada) N.hora = r.hora_solicitada.slice(0, 5);
+      if (r.hora_chegada) N.hora_fim = r.hora_chegada.slice(0, 5);
+      if (P.length) {
+        const vin = x => /terc/i.test(x || '') ? 'Terceiro' : /hy|hid/i.test(x || '') ? 'Hydro' : '';
+        N.pass = P.map(p => ({ nome: p.nome || '', gerencia: (p.gerencia || '').toUpperCase(), vinculo: vin(p.vinculo) }));
+        N.iguais = new Set(N.pass.map(p => p.gerencia + '|' + p.vinculo)).size <= 1;
+        N.ger = N.pass[0].gerencia; N.vin = N.pass[0].vinculo;
+      }
+      telaViagem(v, N);
+      $('#ditarBox').hidden = false; $('#ditoTxt').value = texto;
+      const NOMES = { origem: 'origem', destino: 'destino', hora_solicitada: 'hora que solicitou', hora_chegada: 'hora que o POOL chegou', gerencia: 'gerência', vinculo: 'Hydro/Terceiro' };
+      const duv = (r.duvidas || []).filter(Boolean);
+      $('#ditoRes').innerHTML = `<div class="confirma"><p>✔ ${esc(r.resumo || 'Viagem preenchida.')}</p>
+        ${duv.length ? `<p>⚠ Confira ou complete: <b>${esc(duv.map(d => NOMES[d] || d).join(', '))}</b></p>` : ''}
+        <p class="dica">${fonte === 'ia' ? 'Entendido pela IA.' : 'Entendido no celular.'} Confira os campos abaixo antes de salvar.</p>
+        ${fonte !== 'ia' && duv.length ? '<button type="button" class="btn claro" id="usarIA">🤖 Não entendeu direito? Tentar com a IA</button>' : ''}</div>`;
+      $('#usarIA')?.addEventListener('click', () => entenderComIA(texto));
+      [['origem', S.todosLocais], ['destino', S.todosLocais], ['ger', S.todasGerencias]].forEach(([id, lista]) => {
+        const inp = $('#' + id); if (!inp || !inp.value) return;
+        if (!lista.some(x => chave(x) === chave(inp.value))) conferir(inp, inp.value, [inp.value], lista);
+      });
+      falarSeLigado((r.resumo || 'Viagem preenchida.') + (duv.length ? ' Confira ' + duv.map(d => NOMES[d] || d).join(', ') : ''));
+    }
+    async function entenderComIA(texto) {
+      const b = $('#usarIA') || $('#entenderDitado'); b.disabled = true; b.textContent = 'A IA está entendendo…';
+      try {
+        const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais.slice(0, 150), gerencias: S.todasGerencias.slice(0, 80) } });
+        if (error) throw new Error((await error.context?.json?.().catch(() => null))?.erro || error.message);
+        if (data?.erro) throw new Error(data.erro);
+        aplicarDitado(data.viagem || {}, texto, 'ia');
+      } catch (e) { toast('A IA não respondeu agora: ' + (e.message || e), 5000); b.disabled = false; b.textContent = '🤖 Tentar com a IA'; }
+    }
+    $('#entenderDitado').onclick = () => {
       if (rec) rec.stop();
       const texto = $('#ditoTxt').value.trim();
       if (texto.length < 5) return toast('Fale ou escreva a viagem primeiro.');
-      const b = $('#entenderDitado'); b.disabled = true; b.textContent = 'Entendendo…';
-      try {
-        const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais, gerencias: S.todasGerencias } });
-        if (error) throw new Error((await error.context?.json?.().catch(() => null))?.erro || error.message);
-        if (data?.erro) throw new Error(data.erro);
-        const r = data.viagem || {};
-        const P = (r.passageiros || []).filter(Boolean);
-        const N = { ...F };
-        if (r.origem) N.origem = r.origem;
-        if (r.destino) N.destino = r.destino;
-        if (r.hora_solicitada) N.hora = r.hora_solicitada.slice(0, 5);
-        if (r.hora_chegada) N.hora_fim = r.hora_chegada.slice(0, 5);
-        if (P.length) {
-          const vin = x => /terc/i.test(x || '') ? 'Terceiro' : /hy|hid/i.test(x || '') ? 'Hydro' : '';
-          N.pass = P.map(p => ({ nome: p.nome || '', gerencia: (p.gerencia || '').toUpperCase(), vinculo: vin(p.vinculo) }));
-          N.iguais = new Set(N.pass.map(p => p.gerencia + '|' + p.vinculo)).size <= 1;
-          N.ger = N.pass[0].gerencia; N.vin = N.pass[0].vinculo;
-        }
-        telaViagem(v, N);
-        $('#ditarBox').hidden = false; $('#ditoTxt').value = texto;
-        const duv = (r.duvidas || []).filter(Boolean);
-        $('#ditoRes').innerHTML = `<div class="confirma"><p>✔ ${esc(r.resumo || 'Viagem preenchida.')}</p>${duv.length ? `<p>⚠ Confira: <b>${esc(duv.join(', '))}</b></p>` : ''}<p class="dica">Confira os campos abaixo antes de salvar.</p></div>`;
-        // nomes de lugar/gerência que não existem no histórico: sugere os parecidos
-        [['origem', S.todosLocais], ['destino', S.todosLocais], ['ger', S.todasGerencias]].forEach(([id, lista]) => {
-          const inp = $('#' + id); if (!inp || !inp.value) return;
-          if (!lista.some(x => chave(x) === chave(inp.value))) conferir(inp, inp.value, [inp.value], lista);
-        });
-        falarSeLigado(r.resumo || 'Viagem preenchida. Confira antes de salvar.');
-      } catch (e) {
-        toast('Não consegui entender agora: ' + (e.message || e), 5000);
-        b.disabled = false; b.textContent = '✔ Preencher';
-      }
+      // entendimento rápido no próprio celular (sinônimos pré-programados), sem esperar internet
+      const r = window.Ditado.interpretar(texto, { locais: S.todosLocais, gerencias: S.todasGerencias, agora: agora() });
+      aplicarDitado(r, texto, 'local');
     };
 
     $('#voltar').onclick = telaPrincipal;

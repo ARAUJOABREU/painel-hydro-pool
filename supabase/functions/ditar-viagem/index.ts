@@ -10,7 +10,7 @@ const CORS = {
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 const GEMINI = Deno.env.get("GEMINI_API_KEY");
-const MODELOS = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"].filter(Boolean))] as string[];
+const MODELOS = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"].filter(Boolean))] as string[];
 
 const S = (d: string) => ({ type: "STRING", nullable: true, description: d });
 const ESQUEMA = {
@@ -43,6 +43,7 @@ Hora atual: ${agora}. "agora" = hora atual; "há 10 minutos" = hora atual menos 
 Se só um horário for dito sem dizer qual é, considere que é a hora que o POOL chegou no passageiro.
 
 Passageiros:
+- O motorista diz a palavra "passageiro" antes de cada pessoa: tudo entre um "passageiro" e o próximo é dessa pessoa (nome, que pode ser composto, gerência e Hydro/Terceiro).
 - Gere UM item em "passageiros" para cada pessoa transportada. "3 passageiros" = 3 itens.
 - Se disser que todos são da mesma gerência / Hydro / Terceiro, repita em todos os itens.
 - Se disser gerências ou vínculos diferentes por pessoa (ex.: "dois da GEMIN Hydro e um terceiro da GAINF"), distribua corretamente.
@@ -74,10 +75,10 @@ Deno.serve(async (req) => {
     generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: ESQUEMA },
   });
   let ultimo = "";
-  for (const modelo of [...MODELOS, ...MODELOS]) {
+  for (const modelo of MODELOS) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: "POST", signal: AbortSignal.timeout(25_000),
+        method: "POST", signal: AbortSignal.timeout(15_000),
         headers: { "x-goog-api-key": GEMINI, "content-type": "application/json" }, body: corpo,
       });
       const t = await r.text();
