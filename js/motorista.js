@@ -164,6 +164,11 @@
       if (!G.has(k)) G.set(k, { key: k, viagem_id: r.viagem_id, linha: r.folha_linha, origem: r.origem, destino: r.destino, hora: r.hora, hora_fim: r.hora_fim, hora_destino: r.hora_destino, rows: [] });
       G.get(k).rows.push(r);
     });
+    G.forEach(g => {
+      const c = new Map(); g.rows.forEach(r => c.set(r.destino, (c.get(r.destino) || 0) + 1));
+      g.destino = [...c.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      g.destinos = [...c.keys()].filter(Boolean);
+    });
     S.viagens = [...G.values()].sort((a, b) => (a.linha || 0) - (b.linha || 0));
     S.folha = (data || []).find(x => x.folha_numero)?.folha_numero || null;
   }
@@ -252,7 +257,7 @@
         const nomes = v.rows.map(r => r.solicitante).filter(Boolean);
         return `<div class="card viagem">
           <span class="n" aria-label="Linha ${v.linha || i + 1}">${v.linha || i + 1}</span>
-          <div class="t"><b>${esc(v.origem || '?')} → ${esc(v.destino || '?')}</b>
+          <div class="t"><b>${esc(v.origem || '?')} → ${esc(v.destinos.length > 1 ? v.destinos.join(', ') : v.destino || '?')}</b>
             <small>Solicitou ${h(v.hora)} · POOL chegou ${h(v.hora_fim)} · destino ≈ ${h(v.hora_destino)}</small>
             <small>👥 ${v.rows.length} passageiro(s) · ${esc(ger || 'sem gerência')} ${vin.map(x => `<span class="tag ${x === 'Terceiro' ? 't' : ''}">${esc(x)}</span>`).join(' ')}</small>
             ${nomes.length ? `<small>${esc(nomes.join(', '))}</small>` : ''}</div>
@@ -276,7 +281,7 @@
     if (!v) return { origem: ult?.destino || '', destino: '', hora: '', hora_fim: '', pass: [{ nome: '', gerencia: '', vinculo: '' }] };
     return {
       origem: v.origem || '', destino: v.destino || '', hora: (v.hora || '').slice(0, 5), hora_fim: (v.hora_fim || '').slice(0, 5),
-      pass: v.rows.map(x => ({ nome: x.solicitante || '', gerencia: x.area || '', vinculo: x.vinculo || '' }))
+      pass: v.rows.map(x => ({ nome: x.solicitante || '', gerencia: x.area || '', vinculo: x.vinculo || '', destino: x.destino && x.destino !== v.destino ? x.destino : '' }))
     };
   }
 
@@ -291,7 +296,7 @@
       <label for="${id}">${rot}</label>
       <div class="campo"><input id="${id}" type="time" value="${val || ''}"><button type="button" class="btn peq" data-agora="${id}">⏱ Agora</button></div>`;
     tela.innerHTML = `
-      <h2>${v ? `Editar viagem ${v.linha || ''}` : 'Nova viagem'}</h2>
+      <div class="titulo-form"><h2>${v ? `Editar viagem ${v.linha || ''}` : 'Nova viagem'}</h2><button type="button" class="btn claro peq" id="limpar">🧹 Limpar tudo</button></div>
       <div class="card ditar">
         <button type="button" class="btn roxo" id="abrirDitar">🎙 Ditar a viagem inteira</button>
         <div id="ditarBox" hidden>
@@ -354,13 +359,26 @@
             <input class="nomeP" data-i="${i}" value="${esc(p.nome)}" placeholder="Nome (opcional)" autocomplete="off">
             ${selGer(i, p.gerencia)}
             <div class="duo">${['Hydro', 'Terceiro'].map(x => `<button type="button" class="chip ${p.vinculo === x ? 'on' : ''}" data-vp="${i}" data-v="${x}" aria-pressed="${p.vinculo === x}">${x.toUpperCase()}</button>`).join('')}</div>
-          </div>`).join('')}`;
+            ${N > 1 ? (p.destino != null && p.abrirDest || p.destino
+              ? `<div class="dest-p"><label for="dp${i}">📍 Destino deste passageiro</label>
+                  <div class="campo"><input id="dp${i}" class="destP" data-i="${i}" value="${esc(p.destino || '')}" list="lLoc" placeholder="Ex.: Canteiro" autocomplete="off"><button type="button" class="btn claro peq" data-semdest="${i}" aria-label="Mesmo destino da viagem">✕</button></div>
+                  <small class="dica" data-estp="${i}">${p.destino ? estTxt(p.destino) : 'Se ficar vazio, vale o destino da viagem.'}</small></div>`
+              : `<button type="button" class="btn claro mini-b" data-abredest="${i}">📍 Este passageiro desceu em outro destino</button>`) : ''}
+          </div>`).join('')}
+        <datalist id="lLoc">${S.todosLocais.map(l => `<option value="${esc(l)}">`).join('')}</datalist>`;
       $('#menos').onclick = () => { if (F.pass.length > 1) { F.pass.pop(); pintarPass(); } };
       $('#mais').onclick = () => { F.pass.push({ nome: '', gerencia: '', vinculo: '' }); pintarPass(); falarSeLigado(`Passageiro ${F.pass.length}. Escolha a gerência.`); };
       $('#copiar')?.addEventListener('click', () => { F.pass.forEach(p => { p.gerencia = F.pass[0].gerencia; p.vinculo = F.pass[0].vinculo; }); pintarPass(); toast('Copiado para todos.'); });
       $$('.nomeP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].nome = i.value; });
       $$('.gerP').forEach(i => i.onchange = () => { F.pass[+i.dataset.i].gerencia = i.value; pintarPass(); falarSeLigado(i.value); });
       $$('[data-vp]').forEach(b => b.onclick = () => { F.pass[+b.dataset.vp].vinculo = b.dataset.v; pintarPass(); falarSeLigado(b.dataset.v); });
+      $$('[data-abredest]').forEach(b => b.onclick = () => { const p = F.pass[+b.dataset.abredest]; p.abrirDest = true; p.destino = p.destino || ''; pintarPass(); $('#dp' + b.dataset.abredest)?.focus(); });
+      $$('[data-semdest]').forEach(b => b.onclick = () => { const p = F.pass[+b.dataset.semdest]; p.destino = ''; p.abrirDest = false; pintarPass(); });
+      $$('.destP').forEach(i => i.oninput = () => { F.pass[+i.dataset.i].destino = i.value; $(`[data-estp="${i.dataset.i}"]`).innerHTML = i.value ? estTxt(i.value) : 'Se ficar vazio, vale o destino da viagem.'; });
+    }
+    function estTxt(dest) {
+      const e = estimar(F.origem, dest);
+      return `${esc(F.origem || '?')} → ${esc(dest)}: chegada ≈ <b>${F.hora_fim ? somaMin(F.hora_fim, e.min) : '--:--'}</b> (${String(e.min).replace('.', ',')} min${e.rota ? '' : ', média geral'})`;
     }
     pintarPass();
 
@@ -462,6 +480,11 @@
     const estadoDitado = r => ({ origem: r.origem, destino: r.destino, hora: r.hora_solicitada, hora_fim: r.hora_chegada,
       pass: (r.passageiros || []).map(p => ({ nome: p.nome || '', gerencia: p.gerencia || '', vinculo: vinDe(p.vinculo) })) });
 
+    $('#limpar').onclick = () => {
+      if (!confirm('Limpar todos os campos desta viagem?')) return;
+      Object.assign(F, { origem: '', destino: '', hora: '', hora_fim: '', pass: [{ nome: '', gerencia: '', vinculo: '', destino: '' }] });
+      telaViagem(v, F); toast('Campos limpos.'); $('#origem').focus();
+    };
     $('#voltar').onclick = telaPrincipal;
     $('#apagar')?.addEventListener('click', async () => {
       if (!confirm('Apagar esta viagem? Não dá para desfazer.')) return;
@@ -494,7 +517,10 @@
         const linhas = F.pass.map(p => ({
           ...comum, solicitante: p.nome.trim() || null,
           area: (p.gerencia || '').trim().toUpperCase() || null,
-          vinculo: p.vinculo || null
+          vinculo: p.vinculo || null,
+          ...((p.destino || '').trim() && p.destino.trim() !== comum.destino ? {
+            destino: p.destino.trim(), hora_destino: somaMin(F.hora_fim, estimar(F.origem, p.destino.trim()).min)
+          } : {})
         }));
         const { error } = await sb.from('demandas').insert(linhas);
         if (error) throw error;

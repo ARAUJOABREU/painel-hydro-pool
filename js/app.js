@@ -1014,15 +1014,26 @@
     });
     const L = [...G.values()].sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.n - a.n);
     const hs = g => g.v.map(d => d.hora_fim || d.hora).filter(Boolean).sort();
+    // uma viagem = um embarque (mesma origem e horário); cada passageiro é uma linha; cada destino diferente é uma parada
+    const viagensDe = rows => { const m = new Map(); rows.forEach(d => { const k = d.viagem_id || d.id; if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return [...m.values()]; };
+    const todas = viagensDe(L.flatMap(g => g.v));
+    const nPass = todas.reduce((s, v) => s + v.length, 0);
+    const multi = todas.filter(v => new Set(v.map(d => d.destino)).size > 1).length;
+    const paradas = todas.reduce((s, v) => s + new Set(v.map(d => d.destino)).size, 0);
     return `<h2 style="margin-top:26px">📱 Folhas do app do motorista</h2>
-      <p class="sub">Viagens lançadas pelo motorista no celular (<a href="motorista.html" target="_blank" rel="noopener">abrir o app</a>). Elas já entram em Demandas como POOL Interno.</p>
-      <div class="tabela"><table><thead><tr><th>Folha nº</th><th>Data</th><th>Motorista</th><th>Carro</th><th>Viagens</th><th>Horário</th><th></th></tr></thead><tbody>
+      <p class="sub">Viagens lançadas pelo motorista no celular (<a href="motorista.html" target="_blank" rel="noopener">abrir o app</a>). Cada passageiro entra em Demandas como uma linha do POOL Interno, ligada à sua viagem.</p>
+      ${todas.length ? `<div class="cards">
+        <div class="card"><small>Viagens (embarques)</small><b>${num(todas.length)}</b><em>${num(L.length)} folha(s)</em></div>
+        <div class="card c3"><small>Passageiros transportados</small><b>${num(nPass)}</b><em>média de ${(nPass / todas.length).toFixed(1).replace('.', ',')} por viagem</em></div>
+        <div class="card c5"><small>Destinos atendidos (paradas)</small><b>${num(paradas)}</b><em>${num(multi)} viagem(ns) com mais de um destino</em></div>
+      </div>` : ''}
+      <div class="tabela"><table><thead><tr><th>Folha nº</th><th>Data</th><th>Motorista</th><th>Carro</th><th>Viagens</th><th>Passageiros</th><th>Paradas</th><th>Horário</th><th></th></tr></thead><tbody>
       ${L.map(g => { const h = hs(g); return `<tr>
         <td><b>Folha ${g.n}</b></td><td>${fmtData(g.data)}</td><td>${esc(nomeMot(g.mot) || '—')}</td><td>${esc(codVei(g.vei) || '—')}</td>
-        <td>${new Set(g.v.map(d => d.viagem_id || d.id)).size} <small>(${g.v.length} pass.)</small></td><td>${h.length ? h[0].slice(0, 5) + ' – ' + h[h.length - 1].slice(0, 5) : '—'}</td>
+        <td>${viagensDe(g.v).length}</td><td>${g.v.length}</td><td>${viagensDe(g.v).reduce((s, v) => s + new Set(v.map(d => d.destino)).size, 0)}</td><td>${h.length ? h[0].slice(0, 5) + ' – ' + h[h.length - 1].slice(0, 5) : '—'}</td>
         <td><div class="mini-acoes"><button class="btn verde mini" data-verfolha="${g.n}">Ver viagens</button>
           ${podeEditar() ? `<button class="btn claro mini" data-excapp="${g.n}" title="Excluir esta folha e suas viagens">🗑</button>` : ''}</div></td></tr>`; }).join('')
-        || '<tr><td colspan="7" class="vazio">Nenhuma folha lançada pelo app ainda.</td></tr>'}
+        || '<tr><td colspan="9" class="vazio">Nenhuma folha lançada pelo app ainda.</td></tr>'}
       </tbody></table></div>`;
   }
   VIEWS.folhas.ligar = () => {
