@@ -123,57 +123,61 @@ Locais mais usados: ${ctx.locais.join("; ")}`;
 }
 
 // ---------- Google Gemini (gratuito) ----------
+// Cada modelo gratuito tem sua própria cota por minuto. Quando um está ocupado (503) ou sem cota (429),
+// a leitura passa para o próximo modelo na hora, em vez de insistir no mesmo.
+const MODELOS = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"].filter(Boolean))] as string[];
+const semCotaHoje = new Set<string>();
 async function lerGemini(b64: string, mime: string, texto: string, t0: number, nota: (m: string) => Promise<void>) {
-  const modelos = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"].filter(Boolean))] as string[];
-  let ultimo = "";
-  for (const modelo of modelos) {
-    let comEsquema = true;
-    for (let t = 1; t <= 4; t++) {
-      const resta = LIMITE_EXEC_MS - (Date.now() - t0);
-      if (resta < 15_000) throw new Error("TEMPO: " + (ultimo || "a leitura demorou demais"));
+  let ultimo = "", rodada = 0;
+  const fila = [...MODELOS, ...MODELOS, ...MODELOS];
+  for (const modelo of fila) {
+    rodada++;
+    if (semCotaHoje.has(modelo)) continue;
+    const resta = LIMITE_EXEC_MS - (Date.now() - t0);
+    if (resta < 15_000) throw new Error("TEMPO: " + (ultimo || "a leitura demorou demais"));
+    for (const comEsquema of [true, false]) {
       let r: Response;
       try {
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        signal: AbortSignal.timeout(Math.min(90_000, resta - 10_000)),
-        method: "POST",
-        headers: { "x-goog-api-key": GEMINI!, "content-type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: texto }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json", ...(comEsquema ? { responseSchema: ESQUEMA_GEMINI } : {}) },
-        }),
-      });
+          signal: AbortSignal.timeout(Math.min(90_000, resta - 10_000)),
+          method: "POST",
+          headers: { "x-goog-api-key": GEMINI!, "content-type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: texto }] }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json", ...(comEsquema ? { responseSchema: ESQUEMA_GEMINI } : {}) },
+          }),
+        });
       } catch (e) {
-        ultimo = `Gemini (${modelo}) não respondeu a tempo: ${String((e as Error)?.message || e).slice(0, 120)}`;
-        console.log(ultimo); await nota(ultimo); continue;
+        ultimo = `Gemini (${modelo}) não respondeu a tempo`;
+        console.log(ultimo, String(e)); await nota(ultimo); break;
       }
       const corpo = await r.text();
-      if (!r.ok) console.log(`Gemini ${modelo} ${r.status}: ${corpo.slice(0, 400)}`);
       if (r.ok) {
         try {
           const j = JSON.parse(corpo);
           const txt = (j.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
-          const limpo = txt.replace(/^```(?:json)?\s*|\s*```$/g, "");
-          return JSON.parse(limpo);
-        } catch (_) { ultimo = "Resposta do Gemini em formato inesperado."; await espera(1000); continue; }
+          return JSON.parse(txt.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+        } catch (_) { ultimo = `Resposta do ${modelo} em formato inesperado.`; break; }
       }
-      ultimo = `Gemini ${r.status} (${modelo}): ${corpo.slice(0, 250)}`;
-      await nota(`Tentativa ${t} com ${modelo}: erro ${r.status}`);
-      if (r.status === 400 && /API key|API_KEY_INVALID|api key not valid/i.test(corpo)) throw new Error("A chave GEMINI_API_KEY não é válida. Confira se copiou a chave certa do Google AI Studio (normalmente começa com AIza).");
-      if (r.status === 404) break;                                   // modelo indisponível → próximo
-      if (r.status === 400 && comEsquema) { comEsquema = false; continue; } // tenta sem esquema
+      console.log(`Gemini ${modelo} ${r.status}: ${corpo.slice(0, 300)}`);
+      ultimo = `Gemini ${r.status} (${modelo})`;
+      if (r.status === 400 && /API key|API_KEY_INVALID|api key not valid/i.test(corpo)) throw new Error("A chave GEMINI_API_KEY não é válida. Confira se copiou a chave certa do Google AI Studio.");
       if (r.status === 401 || r.status === 403) throw new Error("Chave GEMINI_API_KEY inválida ou sem permissão.");
-      if (r.status === 429 || r.status >= 500) {
-        const seg = Number(corpo.match(/"retryDelay":\s*"(\d+)/)?.[1] || 0);
-        if (r.status === 429 && /per day|PerDay|RPD/i.test(corpo)) break; // cota do dia acabou → próximo modelo
-        const ms = Math.min(45, Math.max(seg, 5 * t)) * 1000;
-        if (Date.now() - t0 + ms > LIMITE_EXEC_MS - 20_000) throw new Error("TEMPO: limite de uso do Gemini por minuto");
-        await espera(ms);
-        continue;
-      }
+      if (r.status === 400 && comEsquema) continue;                       // tenta o mesmo modelo sem esquema
+      if (r.status === 404) semCotaHoje.add(modelo);                       // modelo não existe/indisponível
+      if (r.status === 429 && /per day|PerDay|RPD/i.test(corpo)) semCotaHoje.add(modelo);
+      await nota(`${modelo} ${r.status === 503 ? "ocupado" : r.status === 429 ? "sem cota no momento" : "erro " + r.status}, tentando outro modelo…`);
       break;
     }
+    // depois de passar por todos os modelos sem sucesso, espera um pouco antes da próxima rodada
+    if (rodada % MODELOS.length === 0) {
+      const ms = 20_000;
+      if (Date.now() - t0 + ms > LIMITE_EXEC_MS - 20_000) throw new Error("TEMPO: modelos do Gemini ocupados");
+      await espera(ms);
+    } else await espera(1500);
   }
-  throw new Error(ultimo.includes("429") ? "Limite gratuito do Gemini atingido. Tente de novo em alguns minutos (ou amanhã, se for o limite diário)." : ultimo);
+  if (MODELOS.every((m) => semCotaHoje.has(m))) throw new Error("O limite gratuito diário do Gemini acabou. Tente de novo amanhã.");
+  throw new Error("TEMPO: " + ultimo);
 }
 
 // ---------- Claude (pago, opcional) ----------
@@ -251,10 +255,10 @@ async function processar(folhaId: string, inicio: number, t0: number) {
       try { r = await lerPagina(b64, mime, texto, t0, nota); }
       catch (e) {
         const msg = String((e as Error)?.message || e);
-        // estourou o tempo esperando o Gemini: tenta a mesma página numa nova execução (até 3 vezes)
+        // estourou o tempo esperando o Gemini: tenta a mesma página numa nova execução (até 5 vezes)
         const tentativas = (folha.conteudo?.tentativas?.[i] || 0) + 1;
-        if (msg.startsWith("TEMPO") && tentativas <= 3) {
-          await sb.from("folhas").update({ erro: `Página ${i + 1}: aguardando o Gemini (tentativa ${tentativas}/3)…`, conteudo: { paginas, tentativas: { [i]: tentativas } } }).eq("id", folhaId);
+        if (msg.startsWith("TEMPO") && tentativas <= 5) {
+          await sb.from("folhas").update({ erro: `Página ${i + 1}: aguardando o Gemini (tentativa ${tentativas}/5)…`, conteudo: { paginas, tentativas: { [i]: tentativas } } }).eq("id", folhaId);
           await espera(3_000);
           await continuar(folhaId, i);
           return;
