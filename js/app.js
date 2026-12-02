@@ -1472,7 +1472,7 @@
     <div class="topo"><div><h1>Locais e cercas</h1><p class="sub">Áreas usadas pelo GPS do app (origem, chegada e passagens) e nomes usados no ditado · clique num local para editar</p></div>
       <div class="acoes">${podeEditar() ? `<button class="btn verde" id="novoLocal">＋ Novo local</button>
         <label class="btn claro" style="cursor:pointer">⬆ Importar KML/JSON<input type="file" id="impLocais" accept=".kml,.json" hidden></label>` : ''}
-        <button class="btn claro" id="expKml">⬇ KML</button><button class="btn claro" id="expJson">⬇ JSON</button></div></div>
+        <button class="btn claro" id="expKml">⬇ KML</button><button class="btn claro" id="expJson">⬇ JSON</button>${podeEditar() ? '<button class="btn claro" id="cfgMapa" title="Imagem de satélite do mapa">⚙ Mapa</button>' : ''}</div></div>
     <div class="locais-wrap">
       <div class="painel mapa-p"><div id="mapaLocais"></div><div id="dicaMapa" class="dica-mapa" hidden></div></div>
       <div class="painel lado-p"><div id="avisosLocais"></div><input type="search" id="buscaLocal" placeholder="Procurar local ou apelido…"><div id="listaLocais"></div><div id="fichaLocal"></div></div>
@@ -1482,8 +1482,15 @@
     let L;
     try { L = await carregarLeaflet(); } catch (e) { $('#mapaLocais').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const mapa = L.map('mapaLocais', { zoomControl: true });
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa);
+    // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
+    const esri = () => { L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa); };
+    const chaveMapa = (S.config?.maptiler_key || '').trim();
+    if (chaveMapa) {
+      let erros = 0;
+      const mt = L.tileLayer(`https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key=${encodeURIComponent(chaveMapa)}`, { maxZoom: 21, attribution: '© MapTiler © OpenStreetMap' }).addTo(mapa);
+      mt.on('tileerror', () => { if (++erros === 6) { mapa.removeLayer(mt); esri(); toast('A chave do MapTiler não funcionou aqui; usando o satélite Esri.', 'erro'); } });
+    } else esri();
     const camada = L.layerGroup().addTo(mapa);
     let sel = null, modo = null, desenho = [], temp = null;
     const ativos = () => (S.locais || []).filter(l => l.ativo);
@@ -1589,6 +1596,19 @@
     });
     $('#novoLocal')?.addEventListener('click', () => { if (alterado && !confirm('Descartar alterações?')) return; alterado = false; sel = null; modo = 'novo'; ficha(); const d = $('#dicaMapa'); d.textContent = 'Clique no mapa onde fica o novo local.'; d.hidden = false; });
     $('#buscaLocal').addEventListener('input', lista);
+    $('#cfgMapa')?.addEventListener('click', () => {
+      modal('Imagem de satélite do mapa', `<div class="form">
+        <div class="full aviso">Sem chave, o mapa usa o satélite da Esri (grátis). Com a chave do <b>MapTiler</b>, usa o satélite híbrido do MapTiler (com nomes de ruas).
+          No site do MapTiler, em <b>Allowed HTTP origins</b>, deixe só <b>araujoabreu.github.io</b>, para a chave não funcionar em outros sites.</div>
+        <label class="full">Chave do MapTiler (deixe vazio para usar a Esri)<input name="maptiler_key" value="${esc(S.config?.maptiler_key || '')}" autocomplete="off" spellcheck="false"></label></div>`, {
+        salvar: async m => {
+          const v = $('[name=maptiler_key]', m).value.trim();
+          const { error } = await sb.from('configuracoes').upsert({ chave: 'maptiler_key', valor: v || null, updated_at: new Date().toISOString() });
+          if (error) { erro(error, 'Salvar chave do mapa'); return false; }
+          S.config = { ...S.config, maptiler_key: v }; toast('Mapa atualizado.', 'ok'); S._redesenharLocais = true; render();
+        }
+      });
+    });
     // exportar
     const baixar = (nome, txt, tipo) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: tipo })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
     const xml = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
