@@ -44,15 +44,15 @@ Deno.serve(async (req) => {
   const { data: ja } = await sb.from("avisos_enviados").select("chave").in("chave", itens.map((i) => i.chave).concat(["-"]));
   const feitos = new Set((ja || []).map((x) => x.chave));
   const novos = teste ? itens : itens.filter((i) => !feitos.has(i.chave));
-  if (!novos.length) return json({ ok: true, enviados: 0 });
   if (!RESEND) return json({ ok: false, motivo: "Falta o segredo RESEND_API_KEY no Supabase.", pendentes: novos.length });
+  if (!novos.length && !teste) return json({ ok: true, enviados: 0 });
 
   novos.sort((a, b) => a.d - b.d);
   const cor = (d: number) => d < 0 ? "#B95946" : d <= 7 ? "#C98A00" : "#43807A";
   const sit = (d: number) => d < 0 ? `vencido há ${-d} dia(s)` : d === 0 ? "vence HOJE" : `vence em ${d} dia(s)`;
   const html = `<div style="font-family:Arial,sans-serif;color:#2b2026">
     <h2 style="color:#4A3041;margin:0 0 6px">Vencimentos da equipe do POOL</h2>
-    <p style="margin:0 0 14px">Itens que precisam ser renovados. Programe a realização antes do vencimento.</p>
+    <p style="margin:0 0 14px">${novos.length ? "Itens que precisam ser renovados. Programe a realização antes do vencimento." : "✔ E-mail de teste: o aviso está funcionando. Hoje não há nada vencido nem vencendo nos próximos 30 dias."}</p>
     <table cellpadding="7" style="border-collapse:collapse;font-size:13px">
       <tr style="background:#4A3041;color:#fff"><th align="left">Colaborador</th><th align="left">Item</th><th>Realizado</th><th>Vence</th><th align="left">Situação</th></tr>
       ${novos.map((i) => `<tr style="border-bottom:1px solid #e4dad2"><td>${esc(i.pessoa)}</td><td>${esc(i.item)}</td><td align="center">${br(i.realizado)}</td><td align="center">${br(i.vence)}</td><td style="color:${cor(i.d)};font-weight:bold">${sit(i.d)}</td></tr>`).join("")}
@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: REMETENTE, to: para.split(/[;,]\s*/), subject: `POOL · ${novos.length} vencimento(s)${vencidos ? ` (${vencidos} vencido(s))` : ""} na equipe`, html }),
+    body: JSON.stringify({ from: REMETENTE, to: para.split(/[;,]\s*/), subject: !novos.length ? "POOL · teste do aviso de vencimentos" : `POOL · ${novos.length} vencimento(s)${vencidos ? ` (${vencidos} vencido(s))` : ""} na equipe`, html }),
   });
   if (!r.ok) return json({ ok: false, motivo: "Resend " + r.status + ": " + (await r.text()).slice(0, 300) }, 502);
   if (!teste) await sb.from("avisos_enviados").upsert(novos.map((i) => ({ chave: i.chave })));

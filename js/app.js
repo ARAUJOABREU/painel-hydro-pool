@@ -768,7 +768,8 @@
   function configurarAviso() {
     modal('Aviso de vencimentos por e-mail', `<div class="form">
       <label class="full">E-mail que recebe os avisos<input type="email" name="email" value="${esc(S.config?.email_avisos || '')}" placeholder="seu.email@empresa.com"></label>
-      <div class="full aviso">Todo dia de manhã o sistema confere CNH, liberações e treinamentos. Manda um e-mail quando um item fica a <b>30 dias</b> do vencimento, de novo a <b>7 dias</b> e no dia em que <b>vence</b>.</div></div>`, {
+      <div class="full aviso">Todo dia de manhã o sistema confere CNH, liberações e treinamentos. Manda um e-mail quando um item fica a <b>30 dias</b> do vencimento, de novo a <b>7 dias</b> e no dia em que <b>vence</b>.</div>
+      <div class="full"><button type="button" class="btn claro" id="testeAviso">✉ Salvar e enviar e-mail de teste agora</button> <span id="testeRes" class="sub"></span></div></div>`, {
       salvar: async m => {
         const email = $('[name=email]', m).value.trim();
         if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('E-mail inválido.', 'erro'); return false; }
@@ -776,6 +777,19 @@
         if (error) { erro(error, 'Salvar e-mail'); return false; }
         S.config = { ...S.config, email_avisos: email }; toast('E-mail salvo.', 'ok'); render();
       }
+    });
+    $('#testeAviso').addEventListener('click', async () => {
+      const email = $('#modal [name=email]').value.trim(), res = $('#testeRes');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Digite um e-mail válido.', 'erro');
+      res.textContent = 'Enviando…';
+      try {
+        const up = await sb.from('configuracoes').upsert({ chave: 'email_avisos', valor: email, updated_at: new Date().toISOString() });
+        if (up.error) throw up.error;
+        S.config = { ...S.config, email_avisos: email };
+        const r = await fetch(`${CFG.SUPABASE_URL}/functions/v1/avisar-vencimentos?teste=1`, { method: 'POST', headers: { apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await r.json();
+        res.textContent = j.ok ? `✔ E-mail enviado para ${email}. Confira a caixa de entrada (e o spam).` : '⚠ ' + (j.motivo || 'não foi possível enviar');
+      } catch (e) { res.textContent = '⚠ ' + (e.message || e); }
     });
   }
 
