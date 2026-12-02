@@ -118,15 +118,34 @@
     }
     return out;
   }
+  // sinal fraco: não deixa o motorista esperando; depois de alguns segundos usa a cópia do celular
+  const comTempo = (p, ms = 8000) => Promise.race([p, new Promise((_, n) => setTimeout(() => n(new Error('sinal fraco')), ms))]);
+  // cadastros: busca na internet e guarda uma cópia no celular para funcionar sem sinal
   async function carregarCadastros() {
-    const [m, v, d, t] = await Promise.all([
-      sb.from('motoristas').select('id,nome,foto,ativo').eq('ativo', true).order('nome'),
-      sb.from('veiculos').select('id,codigo,ativo').eq('ativo', true).order('codigo'),
-      sb.from('demandas').select('origem,destino,area').eq('canal', 'POOL Interno').order('data', { ascending: false }).limit(3000),
-      buscarTodos('tempos_rota', 'origem,destino,minutos').catch(() => [])
-    ]);
-    if (m.error) throw m.error;
-    S.motoristas = m.data || []; S.veiculos = v.data || [];
+    let raw;
+    try {
+      if (!navigator.onLine) throw new Error('sem internet');
+      const [m, v, d, t] = await comTempo(Promise.all([
+        sb.from('motoristas').select('id,nome,foto,ativo').eq('ativo', true).order('nome'),
+        sb.from('veiculos').select('id,codigo,ativo').eq('ativo', true).order('codigo'),
+        sb.from('demandas').select('origem,destino,area').eq('canal', 'POOL Interno').order('data', { ascending: false }).limit(3000),
+        buscarTodos('tempos_rota', 'origem,destino,minutos').catch(() => null)
+      ]), 10000);
+      if (m.error) throw m.error;
+      const antigo = guarda.ler('cad', null);
+      raw = { m: m.data || [], v: v.data || [], d: d.data || [], t: t || antigo?.t || [], em: new Date().toISOString() };
+      guarda.gravar('cad', raw);
+      if (!guarda.ler('cad', null)) guarda.gravar('cad', { ...raw, m: raw.m.map(x => ({ ...x, foto: null })) }); // sem espaço: guarda sem fotos
+    } catch (e) {
+      raw = guarda.ler('cad', null);
+      if (!raw) throw new Error('Sem internet e sem cópia salva. Abra o app uma vez com internet.');
+      S.offline = true;
+    }
+    montarCadastros(raw);
+  }
+  function montarCadastros({ m, v, d, t }) {
+    d = { data: d }; t = t || [];
+    S.motoristas = m || []; S.veiculos = v || [];
     const top = (vals, n) => {
       const c = new Map(); vals.filter(Boolean).forEach(x => { x = String(x).trim(); c.set(x, (c.get(x) || 0) + 1); });
       return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(x => x[0]);
@@ -153,15 +172,30 @@
   };
   const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
 
+  const chaveDia = () => `${S.dia}|${S.mot.id}|${S.vei.id}`;
   async function carregarViagens() {
-    const { data, error } = await sb.from('demandas').select('*')
-      .eq('data', S.dia).eq('motorista_id', S.mot.id).eq('veiculo_id', S.vei.id).eq('origem_registro', 'app')
-      .order('folha_linha', { ascending: true });
-    if (error) throw error;
+    let data;
+    try {
+      if (!navigator.onLine) throw new Error('offline');
+      const r = await comTempo(sb.from('demandas').select('*')
+        .eq('data', S.dia).eq('motorista_id', S.mot.id).eq('veiculo_id', S.vei.id).eq('origem_registro', 'app')
+        .order('folha_linha', { ascending: true }));
+      if (r.error) throw r.error;
+      data = r.data || [];
+      guarda.gravar('dia', { k: chaveDia(), rows: data });
+    } catch (e) {
+      const c = guarda.ler('dia', null);
+      data = c && c.k === chaveDia() ? c.rows : [];
+    }
+    // o que ainda está no celular esperando internet
+    const ops = fila().filter(o => o.k === chaveDia());
+    const tirar = new Set(ops.map(o => o.viagem_id)), tirarIds = new Set(ops.flatMap(o => o.ids || []));
+    data = data.filter(r => !tirar.has(r.viagem_id) && !tirarIds.has(r.id));
+    ops.filter(o => o.op === 'salvar').forEach(o => data.push(...o.linhas.map((l, i) => ({ ...l, id: `pend-${o.viagem_id}-${i}`, _pend: true }))));
     const G = new Map();
-    (data || []).forEach(r => {
+    data.forEach(r => {
       const k = r.viagem_id || r.id;
-      if (!G.has(k)) G.set(k, { key: k, viagem_id: r.viagem_id, linha: r.folha_linha, origem: r.origem, destino: r.destino, hora: r.hora, hora_fim: r.hora_fim, hora_destino: r.hora_destino, rows: [] });
+      if (!G.has(k)) G.set(k, { key: k, viagem_id: r.viagem_id, pend: !!r._pend, linha: r.folha_linha, origem: r.origem, destino: r.destino, hora: r.hora, hora_fim: r.hora_fim, hora_destino: r.hora_destino, rows: [] });
       G.get(k).rows.push(r);
     });
     G.forEach(g => {
@@ -170,8 +204,59 @@
       g.destinos = [...c.keys()].filter(Boolean);
     });
     S.viagens = [...G.values()].sort((a, b) => (a.linha || 0) - (b.linha || 0));
-    S.folha = (data || []).find(x => x.folha_numero)?.folha_numero || null;
+    S.folha = data.find(x => x.folha_numero)?.folha_numero || guarda.ler('folhas', {})[chaveDia()] || null;
   }
+
+  // ---------- fila de envio (funciona sem internet) ----------
+  const fila = () => guarda.ler('fila', []);
+  function enfileirar(op) {
+    const f = fila(); const ant = f.find(o => o.viagem_id === op.viagem_id);
+    if (ant) op.ids = [...new Set([...(ant.ids || []), ...(op.ids || [])])];
+    guarda.gravar('fila', [...f.filter(o => o.viagem_id !== op.viagem_id), op]);
+  }
+  async function numeroFolha(k, dia, mot, vei) {
+    const mapa = guarda.ler('folhas', {});
+    if (mapa[k]) return mapa[k];
+    const ja = await sb.from('demandas').select('folha_numero').eq('data', dia).eq('motorista_id', mot).eq('veiculo_id', vei).eq('origem_registro', 'app').limit(50);
+    if (ja.error) throw ja.error;
+    let n = (ja.data || []).map(x => x.folha_numero).find(Boolean);
+    if (!n) { const r = await sb.rpc('proximos_numeros_folha', { qtd: 1 }); if (r.error) throw r.error; n = Number(r.data[0]); }
+    mapa[k] = n; guarda.gravar('folhas', mapa); return n;
+  }
+  let enviando = false;
+  async function sincronizar() {
+    if (enviando || !navigator.onLine) { statusRede(); return 0; }
+    enviando = true; let n = 0;
+    try {
+      for (const op of fila()) {
+        const [dia, mot, vei] = op.k.split('|');
+        // apaga a versão anterior da viagem (se houver) e grava a nova: repetir o envio não duplica
+        const d1 = await sb.from('demandas').delete().eq('viagem_id', op.viagem_id); if (d1.error) throw d1.error;
+        if (op.ids?.length) { const d2 = await sb.from('demandas').delete().in('id', op.ids); if (d2.error) throw d2.error; }
+        if (op.op === 'salvar') {
+          const num = op.linhas[0].folha_numero || await numeroFolha(op.k, dia, mot, vei);
+          const { error } = await sb.from('demandas').insert(op.linhas.map(l => ({ ...l, folha_numero: num })));
+          if (error) throw error;
+          if (op.k === (S.mot && S.vei ? chaveDia() : '')) S.folha = num;
+        }
+        guarda.gravar('fila', fila().filter(o => o !== op && !(o.viagem_id === op.viagem_id && o.em === op.em)));
+        n++;
+      }
+    } catch (e) { console.warn('envio adiado:', e.message || e); }
+    enviando = false; statusRede();
+    return n;
+  }
+  function statusRede() {
+    const p = fila().length, on = navigator.onLine;
+    const el = $('#rede'); if (!el) return;
+    el.className = 'rede ' + (on ? (p ? 'pend' : 'ok') : 'off');
+    el.innerHTML = on ? (p ? `⏳ ${p} viagem(ns) aguardando envio <button type="button" id="enviarJa">Enviar agora</button>` : '🟢 Online · tudo enviado')
+      : `📴 Sem internet${p ? ` · ${p} viagem(ns) guardada(s) no celular` : ''} — pode continuar usando`;
+    $('#enviarJa')?.addEventListener('click', async () => { const n = await sincronizar(); toast(n ? `${n} viagem(ns) enviada(s).` : 'Ainda não deu para enviar.'); if (n && S.mot && S.vei && $('#nova')) telaPrincipal(); });
+  }
+  window.addEventListener('online', async () => { statusRede(); const n = await sincronizar(); if (n) { toast(`Internet voltou: ${n} viagem(ns) enviada(s). ✔`); if ($('#nova')) telaPrincipal(); } });
+  window.addEventListener('offline', statusRede);
+  setInterval(() => { if (fila().length) sincronizar(); }, 30000);
 
   // ---------- telas ----------
   function cabecalho() {
@@ -248,7 +333,7 @@
     const h = x => x ? x.slice(0, 5) : '--:--';
     const nPass = S.viagens.reduce((s, v) => s + v.rows.length, 0);
     tela.innerHTML = `
-      <div class="folha"><div>Folha de hoje<br><b>${S.folha ? 'Nº ' + S.folha : 'Nova'}</b></div>
+      <div class="folha"><div>Folha de hoje<br><b>${S.folha ? 'Nº ' + S.folha : (S.viagens.length ? 'nº ao enviar' : 'Nova')}</b></div>
         <div style="text-align:right">${esc(S.vei.codigo)}<br>${fmtDia(S.dia)}<br>${S.viagens.length} viagem(ns) · ${nPass} passageiro(s)</div></div>
       <h2>Minhas viagens de hoje</h2>
       ${S.viagens.length ? S.viagens.map((v, i) => {
@@ -260,7 +345,8 @@
           <div class="t"><b>${esc(v.origem || '?')} → ${esc(v.destinos.length > 1 ? v.destinos.join(', ') : v.destino || '?')}</b>
             <small>Solicitou ${h(v.hora)} · POOL chegou ${h(v.hora_fim)} · destino ≈ ${h(v.hora_destino)}</small>
             <small>👥 ${v.rows.length} passageiro(s) · ${esc(ger || 'sem gerência')} ${vin.map(x => `<span class="tag ${x === 'Terceiro' ? 't' : ''}">${esc(x)}</span>`).join(' ')}</small>
-            ${nomes.length ? `<small>${esc(nomes.join(', '))}</small>` : ''}</div>
+            ${nomes.length ? `<small>${esc(nomes.join(', '))}</small>` : ''}
+            ${v.pend ? '<small class="pend-tag">⏳ guardada no celular, será enviada quando tiver internet</small>' : ''}</div>
           <button class="btn claro peq" data-ed="${esc(v.key)}" aria-label="Editar viagem ${i + 1}">✎</button>
         </div>`; }).join('') : '<div class="card vazio">Nenhuma viagem registrada hoje.<br>Toque em <b>Nova viagem</b> abaixo.</div>'}
       <div class="duo" style="margin-top:14px">
@@ -464,7 +550,7 @@
       if (texto.length < 5) return toast('Fale ou escreva a viagem primeiro.');
       const r = window.Ditado.interpretar(texto, { locais: S.todosLocais, gerencias: S.todasGerencias, agora: agora() });
       aplicarDitado(r, texto, faltas(estadoDitado(r)).length ? 'ia' : 'ok');
-      if (!faltas(F).length) return;
+      if (!faltas(F).length || !navigator.onLine) return;
       // completa com a IA automaticamente (mesmo botão), sem travar o formulário
       try {
         const { data, error } = await sb.functions.invoke('ditar-viagem', { body: { texto, agora: agora(), locais: S.todosLocais.slice(0, 150), gerencias: S.todasGerencias.slice(0, 80) } });
@@ -488,9 +574,9 @@
     $('#voltar').onclick = telaPrincipal;
     $('#apagar')?.addEventListener('click', async () => {
       if (!confirm('Apagar esta viagem? Não dá para desfazer.')) return;
-      const { error } = await sb.from('demandas').delete().in('id', v.rows.map(r => r.id));
-      if (error) return toast('Não foi possível apagar: ' + error.message);
-      toast('Viagem apagada.'); telaPrincipal();
+      enfileirar({ op: 'apagar', k: chaveDia(), viagem_id: v.viagem_id || novoId(), ids: v.rows.filter(r => !r._pend).map(r => r.id), em: Date.now() });
+      await sincronizar();
+      toast(fila().length && !navigator.onLine ? 'Viagem apagada no celular. Será apagada no painel quando tiver internet.' : 'Viagem apagada.'); telaPrincipal();
     });
     $('#salvar').onclick = async () => {
       if (!F.origem.trim() || !F.destino.trim()) { toast('Preencha a origem e o destino.'); $(F.origem.trim() ? '#destino' : '#origem').focus(); return; }
@@ -501,16 +587,11 @@
       const est = estimar(F.origem, F.destino);
       const b = $('#salvar'); b.disabled = true; b.textContent = 'Salvando…';
       try {
-        if (!S.folha) {
-          const { data, error } = await sb.rpc('proximos_numeros_folha', { qtd: 1 });
-          if (error) throw error;
-          S.folha = Number(data[0]);
-        }
         const linha = v ? v.linha : Math.max(0, ...S.viagens.map(x => x.linha || 0)) + 1;
         const viagem_id = v?.viagem_id || novoId();
         const comum = {
           data: S.dia, canal: 'POOL Interno', status: 'Concluído', atendimento: 'Atendido', prioridade: 'Normal',
-          motorista_id: S.mot.id, veiculo_id: S.vei.id, folha_numero: S.folha, folha_linha: linha, origem_registro: 'app', viagem_id,
+          motorista_id: S.mot.id, veiculo_id: S.vei.id, folha_numero: S.folha || null, folha_linha: linha, origem_registro: 'app', viagem_id,
           origem: F.origem.trim(), destino: F.destino.trim(), hora: F.hora || null, hora_fim: F.hora_fim,
           hora_destino: somaMin(F.hora_fim, est.min), hora_destino_estimada: true
         };
@@ -522,10 +603,12 @@
             destino: p.destino.trim(), hora_destino: somaMin(F.hora_fim, estimar(F.origem, p.destino.trim()).min)
           } : {})
         }));
-        const { error } = await sb.from('demandas').insert(linhas);
-        if (error) throw error;
-        if (v) { const { error: e2 } = await sb.from('demandas').delete().in('id', v.rows.map(r => r.id)); if (e2) throw e2; }
-        toast(v ? 'Viagem atualizada.' : `Viagem salva! ✔ ${linhas.length} passageiro(s)`); telaPrincipal();
+        // guarda primeiro no celular e depois envia; sem internet, fica na fila e vai sozinho quando o sinal voltar
+        enfileirar({ op: 'salvar', k: chaveDia(), viagem_id, linhas, ids: v ? v.rows.filter(r => !r._pend && r.viagem_id !== viagem_id).map(r => r.id) : [], em: Date.now() });
+        await sincronizar();
+        const ficou = fila().some(o => o.viagem_id === viagem_id);
+        toast(ficou ? '📴 Viagem guardada no celular. Será enviada quando tiver internet.' : (v ? 'Viagem atualizada. ✔' : `Viagem salva! ✔ ${linhas.length} passageiro(s)`), ficou ? 4500 : 2600);
+        telaPrincipal();
       } catch (e) {
         toast('Não salvou: ' + (e.message || e), 5000); b.disabled = false; b.textContent = '✔ Salvar viagem';
       }
@@ -533,13 +616,16 @@
   }
 
   // ---------- início ----------
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   (async () => {
     tela.innerHTML = '<div class="vazio">Abrindo…</div>';
+    statusRede();
     try { await carregarCadastros(); } catch (e) {
       tela.innerHTML = `<div class="aviso">Não consegui conectar: ${esc(e.message || e)}</div><button class="btn" onclick="location.reload()">Tentar de novo</button>`; return;
     }
     if (S.mot && !S.motoristas.some(m => m.id === S.mot.id)) S.mot = null;
     if (S.vei && !S.veiculos.some(v => v.id === S.vei.id)) S.vei = null;
     if (!S.mot) telaMotorista(); else if (!S.vei) telaVeiculo(); else telaPrincipal();
+    sincronizar();
   })();
 })();

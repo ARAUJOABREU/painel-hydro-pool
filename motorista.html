@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#4A3041">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>POOL · Folha do Motorista</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/app-192.png">
+  <link rel="apple-touch-icon" href="img/app-192.png">
   <style>
     :root{--roxo:#4A3041;--verde:#43807A;--tijolo:#B95946;--fundo:#F6F1EC;--card:#fff;--txt:#2b2026;--suave:#6f6268;--borda:#d9cec6;--fs:18px}
     body.contraste{--roxo:#000;--verde:#005a2b;--tijolo:#a00000;--fundo:#fff;--card:#fff;--txt:#000;--suave:#000;--borda:#000}
@@ -78,6 +81,12 @@
     .mini-b{min-height:48px;font-size:.95rem;margin-top:2px}
     .dest-p{border-top:1px dashed var(--borda);padding-top:8px}
     .dest-p label{margin-top:0}
+    .rede{font-size:.85rem;font-weight:700;padding:6px 14px;text-align:center}
+    .rede.ok{background:#e6f0ee;color:#2f6b64}
+    .rede.pend{background:#fff3cd;color:#7a5b00}
+    .rede.off{background:#f6e3de;color:#8a2f1f}
+    .rede button{margin-left:6px;border:0;border-radius:8px;padding:6px 10px;font-weight:800;background:#7a5b00;color:#fff;min-height:36px}
+    .pend-tag{color:#7a5b00!important;font-weight:700}
     .pass.falta{border-color:#e8cf6b;background:#fffbea}
     .pass select{width:100%;font-size:1.05rem;padding:12px;border:2px solid var(--borda);border-radius:12px;min-height:56px;background:#fff;color:var(--txt)}
     @media (max-width:420px){header{padding:8px 10px;flex-wrap:nowrap}header h1{font-size:.9rem;min-width:0}header small{font-size:.72rem}.ac{gap:4px}.ac button{min-width:44px;min-height:44px;font-size:.85rem}main{padding:10px}.card{padding:12px}label{margin-top:12px}}
@@ -93,11 +102,12 @@
       <button id="aFalar" aria-label="Ler a tela em voz alta">🔊</button>
     </div>
   </header>
+  <div id="rede" class="rede" role="status" aria-live="polite"></div>
   <main id="tela" aria-live="polite"></main>
   <div id="toast" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js?v=202612021330"></script>
-  <script src="js/ditado.js?v=202612021330"></script>
-  <script src="js/motorista.js?v=202612021330"></script>
+  <script src="js/config.js?v=202612021430"></script>
+  <script src="js/ditado.js?v=202612021430"></script>
+  <script src="js/motorista.js?v=202612021430"></script>
 </body>
 </html>
