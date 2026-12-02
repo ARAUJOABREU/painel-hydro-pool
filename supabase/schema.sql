@@ -376,3 +376,5 @@ create table if not exists public.passagens_cerca (
 alter table public.passagens_cerca enable row level security;
 create policy publico_total on public.passagens_cerca for all to anon, authenticated using (true) with check (true);
 grant select, insert, update, delete on public.passagens_cerca to anon, authenticated; grant all on public.passagens_cerca to service_role;
+
+-- (02/12/2026) todas as cercas viraram polígono (16 cantos a partir do círculo), editáveis no mapa do painel

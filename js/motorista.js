@@ -473,14 +473,14 @@
     guarda.gravar('cercaEstado', E);
     const el = $('#ondeAgora'); if (el) el.textContent = E.aberta ? `📍 Agora em ${E.aberta.local_nome}` : '';
   }
-  // entrou numa cerca: se é destino de uma viagem acompanhada, grava a hora real de chegada
+  // entrou numa cerca: a passagem já foi gravada à parte (para conferência no painel);
+  // a viagem fica como o motorista lançou, sem mudar nenhum horário
   async function entrouNaCerca(c, ts) {
     const M = monitores(); let mudou = false;
     for (const m of M) for (const dst of m.destinos.filter(x => !x.hora)) {
       if (cercaDoNome(dst.nome)?.id !== c.id || ts < m.inicio - 60000) continue;
       dst.hora = hhmmDe(ts); mudou = true;
-      await registrarChegada(m, dst);
-      toast(`📍 Chegada em ${c.nome} registrada às ${dst.hora}`, 4000);
+      toast(`📍 Chegou em ${c.nome} (${dst.hora})`, 3000);
     }
     if (mudou) { guarda.gravar('chegadas', M.filter(m => m.destinos.some(x => !x.hora))); vigiarChegadas(); if ($('#nova')) telaPrincipal(); }
   }

@@ -335,7 +335,7 @@
       <div class="heroes">${hero}</div>
       ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
 
-      <div class="painel mapa-rotas"><h3><b class="h3t">🚐 Mapa das rotas</b> <span id="mapaRotasInfo">viagens do filtro atual · linhas mais grossas = rotas mais feitas · manchas = locais com mais movimento</span></h3>
+      <div class="painel mapa-rotas"><h3><b class="h3t">Mapa das rotas e do movimento</b> <span id="mapaRotasInfo">viagens do filtro atual · use a rodinha do mouse para dar zoom</span></h3>
         <div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div></div>
 
       <h2 class="secao"><i style="background:var(--c-interno)"></i>Atendimentos do POOL Interno <small>atendimento ao público · medido à parte</small></h2>
@@ -1354,16 +1354,18 @@
       ${blocoGps(R)}
       ${folhasDoApp(R)}
       <h2>Viagens</h2>
-      <div class="tabela"><table><thead><tr><th>Folha · linha</th><th>Data</th><th>Motorista / carro</th><th>Rota</th><th>Solicitou → chegou → destino</th><th>Passageiros</th><th></th></tr></thead><tbody>
+      <div class="tabela"><table><thead><tr><th>Folha · linha</th><th>Data</th><th>Motorista / carro</th><th>Rota</th><th>Lançado pelo motorista<br><small>solicitou → chegou → destino</small></th><th>Conferência pelo GPS</th><th>Passageiros</th><th></th></tr></thead><tbody>
       ${P.map(v => { const d = v[0]; const dests = [...new Set(v.map(x => x.destino))]; return `<tr>
         <td><b>Folha ${d.folha_numero || '?'}</b><br><small>linha ${d.folha_linha || '?'}</small></td><td>${fmtData(d.data)}</td>
         <td>${esc(primeiroNome(nomeMot(d.motorista_id)) || '—')}<br><small>${esc(codVei(d.veiculo_id) || '')}</small></td>
         <td class="quebra">${esc(d.origem || '?')} → ${esc(dests.join(', '))}</td>
         <td>${h(d.hora)} → ${h(d.hora_fim)} → ≈${h(d.hora_destino)}${minutosEntre(d.hora, d.hora_fim) != null ? `<br><small>espera ${minutosEntre(d.hora, d.hora_fim)} min</small>` : ''}</td>
+        <td>${celulaConferencia(d)}</td>
         <td class="quebra">${v.map(x => `<div class="pass-l">👤 ${esc(x.solicitante || 'sem nome')} · <b>${esc(x.area || '—')}</b> · ${esc(x.vinculo || '—')}${dests.length > 1 ? ` · ${esc(x.destino)}` : ''} ${ed ? `<button class="btn claro mini" data-edpass="${x.id}" title="Editar este passageiro">✎</button>` : ''}</div>`).join('')}</td>
-        <td>${ed ? `<button class="btn claro mini" data-excviagem="${esc(d.viagem_id || d.id)}" title="Excluir a viagem inteira">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="vazio">Nenhuma viagem do app no filtro.</td></tr>'}
+        <td>${ed ? `<button class="btn claro mini" data-excviagem="${esc(d.viagem_id || d.id)}" title="Excluir a viagem inteira">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="8" class="vazio">Nenhuma viagem do app no filtro.</td></tr>'}
       </tbody></table></div>
-      ${V.length > 30 ? `<div class="pag"><span>${num(V.length)} viagens</span><span class="acoes"><button class="btn claro mini" id="apAnt" ${S._appPag === 0 ? 'disabled' : ''}>‹ Anterior</button> página ${S._appPag + 1} de ${Math.ceil(V.length / 30)} <button class="btn claro mini" id="apProx" ${(S._appPag + 1) * 30 >= V.length ? 'disabled' : ''}>Próxima ›</button></span></div>` : ''}`;
+      ${V.length > 30 ? `<div class="pag"><span>${num(V.length)} viagens</span><span class="acoes"><button class="btn claro mini" id="apAnt" ${S._appPag === 0 ? 'disabled' : ''}>‹ Anterior</button> página ${S._appPag + 1} de ${Math.ceil(V.length / 30)} <button class="btn claro mini" id="apProx" ${(S._appPag + 1) * 30 >= V.length ? 'disabled' : ''}>Próxima ›</button></span></div>` : ''}
+      ${blocoPassagens()}`;
   };
   VIEWS.app.ligar = () => {
     ligarFiltros(); ligarBarras(); ligarFolhasApp();
@@ -1371,6 +1373,8 @@
     $$('[data-edpass]').forEach(b => b.addEventListener('click', () => formDemanda(byId('demandas', b.dataset.edpass))));
     $$('[data-excviagem]').forEach(b => b.addEventListener('click', () => excluirDemandas(S.demandas.filter(d => (d.viagem_id || d.id) === b.dataset.excviagem).map(d => d.id))));
     $('#apAnt')?.addEventListener('click', () => { S._appPag--; render(true); });
+    $('#pasCarro')?.addEventListener('change', e => { S._pasCarro = e.target.value; render(true); });
+    $('#pasLocal')?.addEventListener('change', e => { S._pasLocal = e.target.value; render(true); });
     $('#apProx')?.addEventListener('click', () => { S._appPag++; render(true); });
   };
   function ligarFolhasApp() {
@@ -1415,17 +1419,54 @@
     for (let i = 1; i < viag.length; i++) {
       const a = viag[i - 1], b = viag[i];
       if (a.veiculo_id !== b.veiculo_id || a.data !== b.data) continue;
-      const t = minDe(b.hora_fim) - minDe(a.hora_destino || a.hora_fim);
+      const ca = conferencia(a)?.d?.h; // chegada no destino vista pela cerca, se houver
+      const t = minDe(b.hora_fim) - minDe(ca || a.hora_destino || a.hora_fim);
       if (t >= 0 && t < 240) entre.push({ t, gps: !!a.chegada_gps });
     }
     // 4) tempo real por rota (chegada no destino registrada pelo GPS)
     const rotas = new Map();
-    viagensDe(R).forEach(v => v.filter(d => d.chegada_gps && d.hora_fim && d.hora_destino).forEach(d => {
-      const t = minDe(d.hora_destino) - minDe(d.hora_fim); if (t < 0 || t > 180) return;
+    viagensDe(R).map(v => v[0]).forEach(d => [d].forEach(d => {
+      const c = conferencia(d); const t = c?.d?.viagem; if (t == null || t < 0 || t > 180) return;
       const k = chv(d.origem) + '|' + chv(d.destino); const x = rotas.get(k) || { o: d.origem, de: d.destino, s: 0, n: 0 }; x.s += t; x.n++; rotas.set(k, x);
     }));
     const media = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
     return { area, comp: compV, entre, rotas: [...rotas.entries()].map(([k, x]) => ({ k, ...x, m: x.s / x.n })).sort((a, b) => b.n - a.n), media, nPass: P.length };
+  }
+  // conferência de uma viagem com as passagens do carro pelas cercas (não altera o que o motorista lançou)
+  const hhTs = ts => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function conferencia(d) {
+    if (!d.veiculo_id || !d.hora_fim) return null;
+    const P = (S.passagens || []).filter(p => p.data === d.data && p.veiculo_id === d.veiculo_id);
+    if (!P.length) return { semGps: true };
+    const lo = localDoNome(d.origem), ld = localDoNome(d.destino), hf = minDe(d.hora_fim);
+    const o = lo && P.filter(p => p.local_id === lo.id).map(p => ({ p, dif: hf - minTs(p.entrada) })).filter(x => Math.abs(x.dif) <= 60).sort((a, b) => Math.abs(a.dif) - Math.abs(b.dif))[0];
+    const dd = ld && P.filter(p => p.local_id === ld.id && minTs(p.entrada) >= hf - 2 && minTs(p.entrada) <= hf + 180).sort((a, b) => a.entrada.localeCompare(b.entrada))[0];
+    return { lo, ld, o: o ? { h: hhTs(o.p.entrada), dif: Math.round(o.dif) } : null, d: dd ? { h: hhTs(dd.entrada), dif: d.hora_destino ? Math.round(minDe(d.hora_destino) - minTs(dd.entrada)) : null, viagem: Math.round(minTs(dd.entrada) - hf) } : null };
+  }
+  function celulaConferencia(d) {
+    const c = conferencia(d);
+    if (!c) return '<small class="sub">—</small>';
+    if (c.semGps) return '<small class="sub">sem GPS do carro neste dia</small>';
+    const sinal = x => x > 0 ? `+${x}` : `${x}`;
+    const cl = x => Math.abs(x) <= 2 ? 'ok' : Math.abs(x) <= 10 ? 'vence' : 'vencido';
+    return `<div class="conf-gps">
+      <div>Chegou no passageiro: ${c.o ? `<b>${c.o.h}</b> pela cerca <span class="venc ${cl(c.o.dif)}">${sinal(c.o.dif)} min</span>` : c.lo ? '<span class="sub">não passou na cerca</span>' : '<span class="sub">origem sem cerca</span>'}</div>
+      <div>Chegou no destino: ${c.d ? `<b>${c.d.h}</b> pela cerca <small>(${c.d.viagem} min de viagem)</small>` : c.ld ? '<span class="sub">não passou na cerca</span>' : '<span class="sub">destino sem cerca</span>'}</div></div>`;
+  }
+  function blocoPassagens() {
+    const P = (S.passagens || []).filter(p => S.f.dia ? p.data === S.f.dia : S.f.mes === 'todos' ? true : mesDe(p.data) === S.f.mes)
+      .filter(p => !S._pasCarro || p.veiculo_id === S._pasCarro).filter(p => !S._pasLocal || p.local_id === S._pasLocal)
+      .sort((a, b) => b.entrada.localeCompare(a.entrada));
+    const carros = [...new Set((S.passagens || []).map(p => p.veiculo_id).filter(Boolean))];
+    const locais = [...new Set((S.passagens || []).map(p => p.local_id).filter(Boolean))];
+    const dur = s2 => s2 == null ? '—' : s2 < 60 ? `${s2} s` : `${Math.round(s2 / 60)} min`;
+    return `<h2 class="secao"><i style="background:var(--c-taxi)"></i>Consultar passagens pelas cercas <small>a que horas cada carro entrou e saiu de cada área</small></h2>
+      <div class="filtros"><label>Carro<select id="pasCarro"><option value="">Todos</option>${carros.map(id => `<option value="${id}" ${S._pasCarro === id ? 'selected' : ''}>${esc(codVei(id) || id)}</option>`).join('')}</select></label>
+        <label>Local<select id="pasLocal"><option value="">Todos</option>${locais.map(id => `<option value="${esc(id)}" ${S._pasLocal === id ? 'selected' : ''}>${esc((S.locais || []).find(l => l.id === id)?.nome || id)}</option>`).join('')}</select></label>
+        <span class="sub">${num(P.length)} passagem(ns) · use também o filtro de mês/dia acima</span></div>
+      <div class="tabela" style="max-height:420px;overflow:auto"><table><thead><tr><th>Data</th><th>Carro</th><th>Motorista</th><th>Local</th><th>Entrou</th><th>Saiu</th><th>Ficou</th></tr></thead><tbody>
+      ${P.slice(0, 300).map(p => `<tr><td>${fmtData(p.data)}</td><td>${esc(codVei(p.veiculo_id) || '—')}</td><td>${esc(primeiroNome(nomeMot(p.motorista_id)) || '—')}</td><td><b>${esc(p.local_nome || '')}</b></td><td>${hhTs(p.entrada)}</td><td>${p.saida ? hhTs(p.saida) : p.sem_dados ? '<span class="sub">sem dados</span>' : '<span class="sub">ainda dentro</span>'}</td><td>${dur(p.permanencia_s)}${p.sem_dados ? ' <span class="venc vence">sem sinal</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Nenhuma passagem no filtro.</td></tr>'}
+      </tbody></table></div>`;
   }
   function blocoGps(R) {
     const G = indicadoresGps(R);
@@ -1435,7 +1476,7 @@
       <div class="cards">
         <div class="card c3"><small>Chegada digitada × cerca</small><b>${difs.length ? dec(G.media(difs)) + ' min' : '—'}</b><em>${difs.length ? `${num(dentro2)} de ${num(difs.length)} viagens com até 2 min de diferença · positivo = digitou depois` : 'sem viagens com passagem na origem'}</em></div>
         <div class="card c5"><small>Tempo entre viagens</small><b>${entreM == null ? '—' : dec(entreM) + ' min'}</b><em>da chegada no destino até o POOL chegar no próximo passageiro · ${num(G.entre.length)} intervalos</em></div>
-        <div class="card"><small>Rotas com tempo real (GPS)</small><b>${num(G.rotas.length)}</b><em>${num(G.rotas.reduce((a, r) => a + r.n, 0))} viagens com chegada pela cerca</em></div>
+        <div class="card"><small>Rotas com tempo real (GPS)</small><b>${num(G.rotas.length)}</b><em>${num(G.rotas.reduce((a, r) => a + r.n, 0))} viagens com chegada no destino vista pela cerca</em></div>
       </div>
       <div class="grid g2">
         <div class="painel"><h3>Tempo dentro de cada área <span>média por passagem</span></h3>${G.area.length ? barras(G.area.map(([k, m, n]) => [k, m, n]), { cor: 'var(--c-interno)', valor: v => dec(v) + ' min', total: 0, limite: 15 }).replace(/<small>[^<]*%<\/small>/g, '') : '<div class="vazio">Ainda sem passagens com entrada e saída.</div>'}</div>
@@ -1473,14 +1514,35 @@
     });
     return LF;
   }
-  // ---------- Visão Geral: mapa das rotas mais feitas, manchas de calor e o carro andando ----------
-  let animCarro = null;
+  // ---------- Visão Geral: mapa das rotas mais feitas (pelas estradas) e mapa de calor ----------
+  let HEAT = null;
+  function carregarHeat(L) {
+    if (L.heatLayer) return Promise.resolve();
+    if (HEAT) return HEAT;
+    HEAT = new Promise(ok => { const js = document.createElement('script'); js.src = 'https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js'; js.onload = ok; js.onerror = ok; document.head.appendChild(js); });
+    return HEAT;
+  }
+  // traçado pela estrada (OSRM, grátis). Se a estrada interna não existir no mapa, usa linha reta. Fica guardado no navegador.
+  const cacheRotas = (() => { try { return JSON.parse(localStorage.getItem('painel-rotas-osrm') || '{}'); } catch { return {}; } })();
+  async function tracado(o, d) {
+    const k = `${o.lat.toFixed(5)},${o.lng.toFixed(5)}>${d.lat.toFixed(5)},${d.lng.toFixed(5)}`;
+    if (cacheRotas[k]) return cacheRotas[k];
+    let pts = [[o.lat, o.lng], [d.lat, d.lng]];
+    try {
+      const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${o.lng},${o.lat};${d.lng},${d.lat}?overview=full&geometries=geojson`);
+      const j = await r.json(), rt = j.routes?.[0];
+      const reto = distM(o.lat, o.lng, d.lat, d.lng);
+      if (rt && rt.distance < reto * 3 + 600) pts = rt.geometry.coordinates.map(([lng, lat]) => [+lat.toFixed(6), +lng.toFixed(6)]);
+      cacheRotas[k] = pts;
+      try { localStorage.setItem('painel-rotas-osrm', JSON.stringify(cacheRotas)); } catch { }
+    } catch { /* sem rede: fica a linha reta */ }
+    return pts;
+  }
   async function mapaRotas(lista) {
     const el = $('#mapaRotas'); if (!el) return;
-    const L = await carregarLeaflet();
+    const L = await carregarLeaflet(); await carregarHeat(L);
     if (!document.body.contains(el)) return;
-    if (animCarro) { cancelAnimationFrame(animCarro); animCarro = null; }
-    const mapa = L.map(el, { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+    const mapa = L.map(el, { zoomControl: true, scrollWheelZoom: true, attributionControl: true });
     camadaSatelite(L, mapa);
     const rotas = new Map(), mov = new Map(); let comLocal = 0;
     lista.forEach(d => {
@@ -1491,46 +1553,41 @@
       comLocal++;
       const k = o.id + '>' + de.id, r = rotas.get(k) || { o, de, n: 0 }; r.n++; rotas.set(k, r);
     });
-    const R = [...rotas.values()].sort((a, b) => b.n - a.n);
+    const R = [...rotas.values()].sort((a, b) => b.n - a.n).slice(0, 20);
     const maxR = R[0]?.n || 1, maxM = Math.max(1, ...mov.values());
-    // manchas de calor: cada local com movimento (origem + destino)
-    [...mov.entries()].forEach(([id, n]) => {
-      const l = S.locais.find(x => x.id === id); if (!l) return;
-      const f = Math.sqrt(n / maxM);
-      [1, .6, .3].forEach((k, i) => L.circle([l.lat, l.lng], { radius: (60 + 340 * f) * k, stroke: false, fillColor: i === 2 ? '#ffef5a' : i === 1 ? '#ff9f1c' : '#e63946', fillOpacity: .12 + .18 * f * (i + 1) / 3, interactive: false }).addTo(mapa));
-      if (f > .5) L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'rotulo-calor', html: `${esc(l.nome)}<b>${num(n)}</b>` }), interactive: false }).addTo(mapa);
-    });
-    // rotas: linha curva, grossura pela quantidade
-    const curva = (a, b, s = .18) => { const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[1] - a[1], dy = b[0] - a[0]; const c = [mx - dx * s, my + dy * s]; return Array.from({ length: 21 }, (_, i) => { const t = i / 20; return [(1 - t) ** 2 * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]; }); };
-    const linhas = R.slice(0, 25).reverse().map((r, i, arr) => {
-      const f = r.n / maxR, pts = curva([r.o.lat, r.o.lng], [r.de.lat, r.de.lng]);
-      L.polyline(pts, { color: '#0b1d2a', weight: 3 + 11 * f, opacity: .35, interactive: false }).addTo(mapa);
-      const ln = L.polyline(pts, { color: f > .66 ? '#ff4d4d' : f > .33 ? '#ffa62b' : '#3ad0c8', weight: 1.5 + 9 * f, opacity: .95 }).addTo(mapa);
-      ln.bindTooltip(`${esc(r.o.nome)} → ${esc(r.de.nome)}: ${num(r.n)} viagem(ns)`, { sticky: true });
-      return { r, pts };
-    });
     // enquadra a área principal (minas e barragem distantes ficam fora do zoom inicial)
     let pts = [...mov.keys()].map(id => S.locais.find(x => x.id === id)).filter(Boolean).map(l => [l.lat, l.lng]);
     if (pts.length > 2) { const med = i => [...pts].map(p => p[i]).sort((a, b) => a - b)[Math.floor(pts.length / 2)]; const c = [med(0), med(1)]; const perto = pts.filter(p => distM(p[0], p[1], c[0], c[1]) < 2500); if (perto.length >= 2) pts = perto; }
-    if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.12)); else mapa.setView([-3.2505, -47.735], 15);
+    if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.1)); else mapa.setView([-3.2505, -47.735], 15);
     setTimeout(() => mapa.invalidateSize(), 150);
-    // o carro percorrendo as 5 rotas mais feitas
-    const top = linhas.slice(-5).reverse();
-    if (top.length) {
-      const carro = L.marker(top[0].pts[0], { icon: L.divIcon({ className: 'carro-ic', html: '🚐', iconSize: [30, 30], iconAnchor: [15, 15] }), interactive: false, zIndexOffset: 1000 }).addTo(mapa);
-      let i = 0, t0 = performance.now();
-      const passo = agora => {
-        if (!document.body.contains(el)) { animCarro = null; return; }
-        const P = top[i].pts, dur = 4200, t = Math.max(0, Math.min(1, (agora - t0) / dur)), pos = t * (P.length - 1), k = Math.floor(pos), r = pos - k;
-        const a = P[k], b = P[Math.min(k + 1, P.length - 1)];
-        carro.setLatLng([a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r]);
-        if (t >= 1) { i = (i + 1) % top.length; t0 = agora + 600; }
-        animCarro = requestAnimationFrame(passo);
-      };
-      animCarro = requestAnimationFrame(passo);
-    }
-    $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 8).map((r, i) => `<div class="mr-l"><span class="mr-n">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></div>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
-      <p class="sub">${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados no mapa.` : ''}</p>`;
+    // cor pela intensidade (verde → amarelo → vermelho), igual ao mapa de calor
+    const corDe = f => f > .66 ? '#e53935' : f > .33 ? '#fbc02d' : '#43a047';
+    const linhas = L.layerGroup().addTo(mapa);
+    let calor = null;
+    const desenhar = geos => {
+      linhas.clearLayers(); if (calor) mapa.removeLayer(calor);
+      const pc = [];
+      // calor: locais (peso pelo movimento) + pontos ao longo das rotas (peso pelas viagens)
+      [...mov.entries()].forEach(([id, n]) => { const l = S.locais.find(x => x.id === id); if (l) pc.push([l.lat, l.lng, n / maxM]); });
+      R.forEach((r, i) => { const g = geos[i]; const passo = Math.max(1, Math.floor(g.length / 40)); for (let k = 0; k < g.length; k += passo) pc.push([g[k][0], g[k][1], .35 * r.n / maxR]); });
+      if (L.heatLayer) calor = L.heatLayer(pc, { radius: 28, blur: 22, maxZoom: 17, minOpacity: .25, gradient: { .2: '#2e7d32', .45: '#9ccc65', .6: '#fdd835', .8: '#fb8c00', 1: '#d32f2f' } }).addTo(mapa);
+      [...R].reverse().forEach(r => {
+        const g = geos[R.indexOf(r)], f = r.n / maxR;
+        L.polyline(g, { color: '#ffffff', weight: 3 + 7 * f, opacity: .55, interactive: false }).addTo(linhas);
+        L.polyline(g, { color: corDe(f), weight: 1.5 + 6 * f, opacity: .95 }).bindTooltip(`${esc(r.o.nome)} → ${esc(r.de.nome)}: ${num(r.n)} viagem(ns)`, { sticky: true }).addTo(linhas);
+      });
+      [...mov.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).forEach(([id, n]) => { const l = S.locais.find(x => x.id === id); if (l) L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'rotulo-calor', html: `${esc(l.nome)}<b>${num(n)}</b>` }), interactive: false }).addTo(linhas); });
+    };
+    desenhar(R.map(r => [[r.o.lat, r.o.lng], [r.de.lat, r.de.lng]]));
+    // legenda
+    const leg = L.control({ position: 'bottomleft' });
+    leg.onAdd = () => { const d = L.DomUtil.create('div', 'leg-mapa'); d.innerHTML = '<b>Movimento</b><span style="background:linear-gradient(90deg,#2e7d32,#9ccc65,#fdd835,#fb8c00,#d32f2f)"></span><small>menos</small><small style="float:right">mais</small>'; return d; };
+    leg.addTo(mapa);
+    $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 8).map((r, i) => `<div class="mr-l"><span class="mr-n" style="background:${corDe(r.n / maxR)}">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></div>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
+      <p class="sub">${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados como cerca.` : ''} Traçado pelas estradas do OpenStreetMap; onde a via interna não existe no mapa, a rota aparece em linha reta.</p>`;
+    // depois busca o traçado pelas estradas
+    const geos = await Promise.all(R.map(r => tracado(r.o, r.de)));
+    if (document.body.contains(el)) desenhar(geos);
   }
 
   // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
@@ -1575,15 +1632,37 @@
     }
     function pintar(ajustar) {
       camada.clearLayers();
-      ativos().forEach(l => {
+      ativos().forEach(l0 => {
+        const l = sel && sel.id === l0.id ? sel : l0; // o que está sendo editado aparece na hora
+        if (sel && sel.id === l0.id && modo === 'desenho') return;
         const cor = sel?.id === l.id ? '#ffd400' : '#22d3ee';
         const f = forma(l) ? L.polygon(l.poligono, { color: cor, weight: 2, fillOpacity: .18 }) : L.circle([l.lat, l.lng], { radius: l.raio_m, color: cor, weight: 2, fillOpacity: .18 });
-        f.bindTooltip(l.nome, { permanent: true, direction: 'center', className: 'rotulo-cerca' }).on('click', () => selecionar(l.id)).addTo(camada);
-        if (sel?.id === l.id && ed) {
-          const m = L.marker([l.lat, l.lng], { draggable: true, title: 'Arraste para mover' }).addTo(camada);
-          m.on('dragend', () => { const p = m.getLatLng(); sel.lat = +p.lat.toFixed(6); sel.lng = +p.lng.toFixed(6); sujo(); pintar(); });
-        }
+        f.bindTooltip(l.nome, { permanent: true, direction: 'center', className: 'rotulo-cerca' }).on('click', () => { if (modo !== 'desenho') selecionar(l.id); }).addTo(camada);
       });
+      // local selecionado (ou novo): contorno com os cantos arrastáveis + ponto do meio para mover tudo
+      if (sel && ed && modo !== 'desenho') {
+        if (forma(sel)) {
+          if (sel.novo) L.polygon(sel.poligono, { color: '#ffd400', weight: 3, fillOpacity: .22 }).addTo(camada);
+          sel.poligono.forEach((pt, i) => {
+            const v = L.marker(pt, { draggable: true, icon: L.divIcon({ className: 'vertice', iconSize: [14, 14] }), title: 'Arraste o canto' }).addTo(camada);
+            v.on('drag', e => { const p = e.latlng; sel.poligono[i] = [+p.lat.toFixed(6), +p.lng.toFixed(6)]; });
+            v.on('dragend', () => { centralizar(); sujo(); pintar(); });
+            v.on('contextmenu', () => { if (sel.poligono.length > 3) { sel.poligono.splice(i, 1); centralizar(); sujo(); pintar(); } });
+          });
+          // meio de cada lado: clique para criar um canto novo
+          sel.poligono.forEach((pt, i) => {
+            const q = sel.poligono[(i + 1) % sel.poligono.length];
+            L.marker([(pt[0] + q[0]) / 2, (pt[1] + q[1]) / 2], { icon: L.divIcon({ className: 'vertice meio', iconSize: [10, 10] }), title: 'Clique para criar um canto aqui' })
+              .on('click', () => { sel.poligono.splice(i + 1, 0, [+((pt[0] + q[0]) / 2).toFixed(6), +((pt[1] + q[1]) / 2).toFixed(6)]); sujo(); pintar(); }).addTo(camada);
+          });
+        }
+        const m = L.marker([sel.lat, sel.lng], { draggable: true, title: 'Arraste para mover a área inteira' }).addTo(camada);
+        m.on('dragend', () => {
+          const p = m.getLatLng(), dl = p.lat - sel.lat, dg = p.lng - sel.lng;
+          if (forma(sel)) sel.poligono = sel.poligono.map(([a, b]) => [+(a + dl).toFixed(6), +(b + dg).toFixed(6)]);
+          sel.lat = +p.lat.toFixed(6); sel.lng = +p.lng.toFixed(6); sujo(); pintar();
+        });
+      }
       if (temp) camada.addLayer(temp);
       if (ajustar && ativos().length) mapa.fitBounds(L.latLngBounds(ativos().map(l => [l.lat, l.lng])).pad(.08));
       const C = conflitos();
@@ -1599,6 +1678,8 @@
       $$('[data-loc]').forEach(b => b.addEventListener('click', () => selecionar(b.dataset.loc, true)));
     }
     let alterado = false;
+    const centralizar = () => { const P = sel.poligono; sel.lat = +(P.reduce((a, p) => a + p[0], 0) / P.length).toFixed(6); sel.lng = +(P.reduce((a, p) => a + p[1], 0) / P.length).toFixed(6);
+      sel.raio_m = Math.max(10, Math.round(Math.max(...P.map(p => distM(sel.lat, sel.lng, p[0], p[1]))))); };
     const sujo = () => { alterado = true; const b = $('#salvarLocal'); if (b) b.classList.add('pulsa'); };
     function selecionar(id, voar) {
       if (alterado && sel && !confirm('Há alterações não salvas neste local. Descartar?')) return;
@@ -1617,10 +1698,10 @@
         <label>Nome oficial<input id="lfNome" value="${esc(sel.nome)}" ${ed ? '' : 'disabled'}></label>
         <label>Outros nomes / apelidos <small>(Enter para adicionar)</small></label>
         <div class="etiquetas">${sel.sinonimos.map((n, i) => `<span>${esc(n)}${ed ? `<button type="button" data-tx="${i}" aria-label="Remover">✕</button>` : ''}</span>`).join('')}${ed ? '<input id="lfApelido" placeholder="novo apelido…">' : ''}</div>
-        ${forma(sel) ? `<p class="sub">Área desenhada com ${sel.poligono.length} pontos.</p>` : `<label>Raio da cerca: <b id="lfRaioV">${sel.raio_m} m</b><input type="range" id="lfRaio" min="10" max="300" step="1" value="${sel.raio_m}" ${ed ? '' : 'disabled'}></label>`}
+        ${forma(sel) ? `<p class="sub">Área (polígono) com ${sel.poligono.length} cantos. ${ed ? 'Arraste os cantos amarelos para ajustar; clique no ponto pequeno do meio de um lado para criar um canto; botão direito num canto apaga.' : ''}</p>` : `<p class="sub">Este local ainda está como círculo de ${sel.raio_m} m. Clique em <b>Desenhar contorno</b> para marcar a área certinha.</p>`}
         ${ed ? `<div class="botoes-f">
-          <button type="button" class="btn claro mini" id="lfDesenhar">${modo === 'desenho' ? '✔ Concluir contorno' : '✏ Desenhar contorno'}</button>
-          ${forma(sel) ? '<button type="button" class="btn claro mini" id="lfCirculo">◯ Voltar para círculo</button>' : ''}
+          <button type="button" class="btn ${modo === 'desenho' ? 'verde' : 'claro'} mini" id="lfDesenhar">${modo === 'desenho' ? '✔ Concluir contorno' : forma(sel) ? '✏ Redesenhar contorno' : '✏ Desenhar contorno'}</button>
+          ${modo === 'desenho' && desenho.length ? '<button type="button" class="btn claro mini" id="lfDesfaz">↶ Desfazer ponto</button>' : ''}
           <label class="chk"><input type="checkbox" id="lfAtivo" ${sel.ativo ? 'checked' : ''}> ativo</label></div>
           ${modo === 'desenho' ? `<div class="aviso">Clique no mapa para marcar os cantos da área (${desenho.length} ponto(s)). Depois clique em <b>Concluir contorno</b>.</div>` : ''}
           <div class="botoes-f"><button type="button" class="btn verde" id="salvarLocal">Salvar local</button><button type="button" class="btn claro" id="cancelaLocal">Cancelar</button></div>` : ''}
@@ -1639,11 +1720,11 @@
       $('#lfRaio')?.addEventListener('input', e => { sel.raio_m = +e.target.value; $('#lfRaioV').textContent = sel.raio_m + ' m'; sujo(); pintar(); });
       $('#lfAtivo').onchange = e => { sel.ativo = e.target.checked; sujo(); };
       $('#lfDesenhar').onclick = () => {
-        if (modo === 'desenho') { if (desenho.length >= 3) { sel.poligono = desenho.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]); const c = desenho.reduce((a, p) => [a[0] + p[0] / desenho.length, a[1] + p[1] / desenho.length], [0, 0]); sel.lat = +c[0].toFixed(6); sel.lng = +c[1].toFixed(6); sujo(); } else toast('Marque pelo menos 3 pontos.', 'erro'); modo = null; desenho = []; temp = null; }
-        else { modo = 'desenho'; desenho = []; }
+        if (modo === 'desenho') { if (desenho.length >= 3) { sel.poligono = desenho.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]); centralizar(); sujo(); } else if (desenho.length) { toast('Marque pelo menos 3 cantos.', 'erro'); return; } modo = null; desenho = []; temp = null; $('#dicaMapa').hidden = true; }
+        else { modo = 'desenho'; desenho = []; const d = $('#dicaMapa'); d.textContent = 'Clique nos cantos da área, em volta; depois clique em Concluir contorno.'; d.hidden = false; }
         ficha(); pintar();
       };
-      $('#lfCirculo')?.addEventListener('click', () => { sel.poligono = null; sujo(); ficha(); pintar(); });
+      $('#lfDesfaz')?.addEventListener('click', () => { desenho.pop(); temp = desenho.length ? L.polygon(desenho, { color: '#ffd400', dashArray: '4 4' }) : null; ficha(); pintar(); });
       $('#cancelaLocal').onclick = () => { alterado = false; selecionar(sel.novo ? null : sel.id); };
       $('#salvarLocal').onclick = async () => {
         if (!sel.nome.trim()) return toast('Informe o nome do local.', 'erro');
@@ -1658,13 +1739,15 @@
     }
     mapa.on('click', e => {
       if (modo === 'desenho') { desenho.push([e.latlng.lat, e.latlng.lng]); temp = L.polygon(desenho, { color: '#ffd400', dashArray: '4 4' }); ficha(); pintar(); return; }
-      if (modo === 'novo') {
-        modo = null; $('#dicaMapa').hidden = true;
-        sel = { novo: true, id: null, nome: 'Novo local', sinonimos: [], lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6), raio_m: 30, poligono: null, ativo: true };
-        alterado = true; ficha(); pintar(); $('#lfNome')?.select();
-      }
+
     });
-    $('#novoLocal')?.addEventListener('click', () => { if (alterado && !confirm('Descartar alterações?')) return; alterado = false; sel = null; modo = 'novo'; ficha(); const d = $('#dicaMapa'); d.textContent = 'Clique no mapa onde fica o novo local.'; d.hidden = false; });
+    $('#novoLocal')?.addEventListener('click', () => {
+      if (alterado && !confirm('Descartar alterações?')) return;
+      const c = mapa.getCenter();
+      sel = { novo: true, id: null, nome: 'Novo local', sinonimos: [], lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6), raio_m: 30, poligono: null, ativo: true };
+      alterado = true; modo = 'desenho'; desenho = []; temp = null; ficha(); pintar();
+      const d = $('#dicaMapa'); d.textContent = 'Novo local: clique nos cantos da área, em volta; depois clique em Concluir contorno.'; d.hidden = false;
+    });
     $('#buscaLocal').addEventListener('input', lista);
     $('#cfgMapa')?.addEventListener('click', () => {
       modal('Imagem de satélite do mapa', `<div class="form">
