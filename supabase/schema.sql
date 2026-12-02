@@ -328,3 +328,24 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.entrar_app(text) from public;
 grant execute on function public.entrar_app(text) to anon, authenticated;
+
+-- ---------- validades da equipe (CNH, liberações, treinamentos) e aviso por e-mail ----------
+alter table public.motoristas
+  add column if not exists cnh_vencimento date, add column if not exists lib_usina_em date, add column if not exists lib_usina_vence date,
+  add column if not exists lib_mina_em date, add column if not exists lib_mina_vence date, add column if not exists inicio_pool_data date;
+create table if not exists public.treinamentos (
+  id uuid primary key default gen_random_uuid(), motorista_id uuid not null references public.motoristas(id) on delete cascade,
+  nome text not null, realizado_em date, vence_em date, observacao text, created_at timestamptz default now(), updated_at timestamptz default now());
+alter table public.treinamentos enable row level security;
+create policy publico_total on public.treinamentos for all to anon, authenticated using (true) with check (true);
+grant select, insert, update, delete on public.treinamentos to anon, authenticated; grant all on public.treinamentos to service_role;
+create table if not exists public.configuracoes (chave text primary key, valor text, updated_at timestamptz default now());
+alter table public.configuracoes enable row level security;
+create policy publico_total on public.configuracoes for all to anon, authenticated using (true) with check (true);
+grant select, insert, update, delete on public.configuracoes to anon, authenticated; grant all on public.configuracoes to service_role;
+create table if not exists public.avisos_enviados (chave text primary key, enviado_em timestamptz default now());
+alter table public.avisos_enviados enable row level security; grant all on public.avisos_enviados to service_role;
+-- aviso diário às 08:07 (Brasília)
+create extension if not exists pg_cron; create extension if not exists pg_net;
+select cron.schedule('avisar-vencimentos', '7 11 * * *',
+  $$ select net.http_post(url := 'https://rjecimutcmnegnmvdzpj.supabase.co/functions/v1/avisar-vencimentos', headers := '{"Content-Type":"application/json"}'::jsonb, body := '{}'::jsonb) $$);

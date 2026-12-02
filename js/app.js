@@ -89,12 +89,14 @@
 
   async function carregar() {
     $('#main').innerHTML = '<div class="carregando"><div><div class="spin"></div>Carregando dados…</div></div>';
-    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas] = await Promise.all([
+    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config] = await Promise.all([
       buscarTudo('motoristas', 'nome'), buscarTudo('veiculos', 'codigo'), buscarTudo('tipos_demanda', 'nome'),
       buscarTudo('demandas', 'data'), buscarTudo('horas_extras', 'data'), SEM_LOGIN ? Promise.resolve([]) : buscarTudo('perfis', 'email'),
-      buscarTudo('folhas', 'created_at').catch(() => [])
+      buscarTudo('folhas', 'created_at').catch(() => []),
+      buscarTudo('treinamentos', 'nome').catch(() => []),
+      sb.from('configuracoes').select('*').then(r => r.data || []).catch(() => [])
     ]);
-    Object.assign(S, { motoristas, veiculos, tipos, demandas, horas, perfis, folhas });
+    Object.assign(S, { motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config: Object.fromEntries(config.map(c => [c.chave, c.valor])) });
     if (SEM_LOGIN) {
       S.papel = 'admin';
       $('#usuarioNome').textContent = 'Acesso aberto';
@@ -109,7 +111,7 @@
   }
 
   // ---------- Tempo real ----------
-  const TAB = { motoristas: 'motoristas', veiculos: 'veiculos', tipos_demanda: 'tipos', demandas: 'demandas', horas_extras: 'horas', perfis: 'perfis', folhas: 'folhas' };
+  const TAB = { motoristas: 'motoristas', veiculos: 'veiculos', tipos_demanda: 'tipos', demandas: 'demandas', horas_extras: 'horas', perfis: 'perfis', folhas: 'folhas', treinamentos: 'treinamentos' };
   function aplicar(tabela, tipo, novo, velho) {
     const k = TAB[tabela]; if (!k) return false;
     const lista = S[k];
@@ -692,31 +694,90 @@
   };
 
   // ---------- Equipe ----------
+  // tempo entre uma data e hoje, por extenso ("2 anos e 3 meses")
+  function duracao(iso) {
+    if (!iso) return '';
+    const a = new Date(iso + 'T12:00:00'), h = new Date();
+    let m = (h.getFullYear() - a.getFullYear()) * 12 + h.getMonth() - a.getMonth(); if (h.getDate() < a.getDate()) m--;
+    if (m < 0) return 'começa em ' + fmtData(iso);
+    const an = Math.floor(m / 12), me = m % 12;
+    return [an ? `${an} ano${an > 1 ? 's' : ''}` : '', me || !an ? `${me} ${me === 1 ? 'mês' : 'meses'}` : ''].filter(Boolean).join(' e ');
+  }
+  const diasAte = iso => iso ? Math.round((new Date(iso + 'T12:00:00') - new Date(hojeISO() + 'T12:00:00')) / 864e5) : null;
+  function situacao(vence) {
+    const d = diasAte(vence);
+    if (d == null) return { cls: 'sem', txt: 'sem vencimento' };
+    if (d < 0) return { cls: 'vencido', txt: `vencido há ${-d} dia${d === -1 ? '' : 's'}`, d };
+    if (d <= 30) return { cls: 'vence', txt: d === 0 ? 'vence hoje' : `vence em ${d} dia${d === 1 ? '' : 's'}`, d };
+    return { cls: 'ok', txt: `válido até ${fmtData(vence)}`, d };
+  }
+  const chipVenc = (vence, realizado) => { const s2 = situacao(vence); return `<span class="venc ${s2.cls}" title="${realizado ? 'Realizado em ' + fmtData(realizado) + ' · ' : ''}${vence ? 'Vence em ' + fmtData(vence) : 'Sem data de vencimento'}">${s2.txt}</span>`; };
+  // tudo que tem validade de um colaborador: CNH, liberações e treinamentos
+  function itensValidade(m) {
+    return [
+      { tipo: 'CNH', nome: `CNH ${m.cnh || ''}`.trim(), realizado: m.primeira_habilitacao, vence: m.cnh_vencimento },
+      { tipo: 'LIB_USINA', nome: 'Liberação para dirigir · Usina', realizado: m.lib_usina_em, vence: m.lib_usina_vence },
+      { tipo: 'LIB_MINA', nome: 'Liberação para dirigir · Mina', realizado: m.lib_mina_em, vence: m.lib_mina_vence },
+      ...S.treinamentos.filter(t => t.motorista_id === m.id).map(t => ({ tipo: 'TREIN', id: t.id, nome: t.nome, realizado: t.realizado_em, vence: t.vence_em }))
+    ];
+  }
   VIEWS.equipe = () => {
     const mesAtual = hojeISO().slice(0, 7);
+    const ativos = S.motoristas.filter(m => m.ativo);
+    const alertas = ativos.flatMap(m => itensValidade(m).filter(x => x.vence && diasAte(x.vence) <= 30).map(x => ({ ...x, m })))
+      .sort((a, b) => a.vence.localeCompare(b.vence));
+    const vencidos = alertas.filter(a => diasAte(a.vence) < 0).length;
     const cards = [...S.motoristas].sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome)).map(m => {
       const minhas = S.demandas.filter(d => d.motorista_id === m.id);
       const he = S.horas.filter(h => h.motorista_id === m.id).reduce((s, h) => s + Number(h.horas), 0);
-      const linhas = [['Matrícula', m.matricula], ['Admissão', fmtData(m.admissao)], ['Área de atuação', m.area_atuacao], ['CNH', m.cnh],
-        ['1ª habilitação', fmtData(m.primeira_habilitacao)], ['Liberação p/ dirigir', m.liberacao_dirigir], ['Tempo no POOL', m.inicio_pool], ['Escolaridade', m.escolaridade],
+      const tr = S.treinamentos.filter(t => t.motorista_id === m.id).sort((a, b) => a.nome.localeCompare(b.nome));
+      const linhas = [['Matrícula', esc(m.matricula)],
+        ['Admissão', m.admissao ? `${fmtData(m.admissao)} <small>(${duracao(m.admissao)} de empresa)</small>` : ''],
+        ['Tempo no POOL', m.inicio_pool_data ? `<b>${duracao(m.inicio_pool_data)}</b> <small>desde ${fmtData(m.inicio_pool_data)}</small>` : esc(m.inicio_pool)],
+        ['Área de atuação', esc(m.area_atuacao)],
+        ['CNH', m.cnh || m.cnh_vencimento ? `${esc(m.cnh || '—')} ${chipVenc(m.cnh_vencimento)}` : ''],
+        ['1ª habilitação', m.primeira_habilitacao ? `${fmtData(m.primeira_habilitacao)} <small>(${duracao(m.primeira_habilitacao)} habilitado)</small>` : ''],
+        ['Liberação Usina', m.lib_usina_em || m.lib_usina_vence ? `${m.lib_usina_em ? fmtData(m.lib_usina_em) : '—'} ${chipVenc(m.lib_usina_vence, m.lib_usina_em)}` : ''],
+        ['Liberação Mina', m.lib_mina_em || m.lib_mina_vence ? `${m.lib_mina_em ? fmtData(m.lib_mina_em) : '—'} ${chipVenc(m.lib_mina_vence, m.lib_mina_em)}` : ''],
+        ['Escolaridade', esc(m.escolaridade)],
         ['Atendimentos', `${num(minhas.length)} (${num(minhas.filter(d => mesDe(d.data) === mesAtual).length)} no mês)`], ['Horas extras', num(he, 1) + 'h']].filter(l => l[1]);
       return `<article class="pessoa ${m.ativo ? '' : 'inativo'}">
         <div class="foto">${m.foto ? `<img src="${esc(m.foto)}" alt="Foto de ${esc(m.nome)}">` : iniciais(m.nome)}</div>
         <div class="info"><h3>${esc(m.nome)}</h3><div class="papel">${esc(m.funcao || '')}${m.ativo ? '' : ' · inativo'}</div>
-          <dl>${linhas.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+          <dl>${linhas.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
           ${m.ativo && !/^\d{4}$/.test((m.matricula || '').trim()) ? '<div class="aviso-mat">⚠ Sem matrícula de 4 números: não consegue entrar no app do POOL</div>' : ''}
-          ${m.treinamentos ? `<div style="margin-top:8px;font-size:11px;color:var(--suave)"><b>Treinamentos:</b> ${esc(m.treinamentos)}</div>` : ''}
+          ${tr.length ? `<div class="trein"><b>Treinamentos</b>${tr.map(t => `<div><span>${esc(t.nome)}${t.realizado_em ? ` <small>· feito em ${fmtData(t.realizado_em)}</small>` : ' <small>· sem data de realização</small>'}</span>${chipVenc(t.vence_em, t.realizado_em)}</div>`).join('')}</div>` : ''}
           ${ehAdmin() ? `<div class="rodape-p"><button class="btn claro mini" data-mot="${m.id}">✎ Editar</button></div>` : ''}
         </div></article>`;
     }).join('');
-    return `<div class="topo"><div><h1>Equipe do processo</h1><p class="sub">Cadastro dos colaboradores do POOL · ${S.motoristas.filter(m => m.ativo).length} ativos</p></div>
-      <div class="acoes">${ehAdmin() ? '<button class="btn verde" id="novoMot">＋ Novo colaborador</button>' : ''}</div></div>
+    const email = S.config?.email_avisos;
+    return `<div class="topo"><div><h1>Equipe do processo</h1><p class="sub">Cadastro dos colaboradores do POOL · ${ativos.length} ativos</p></div>
+      <div class="acoes">${ehAdmin() ? '<button class="btn claro" id="cfgAviso">✉ Aviso por e-mail</button><button class="btn verde" id="novoMot">＋ Novo colaborador</button>' : ''}</div></div>
+      <div class="painel venc-painel"><h3>Vencimentos <span>CNH, liberações e treinamentos · aviso por e-mail 30 dias antes${email ? ' para ' + esc(email) : ' (configure o e-mail)'}</span></h3>
+        ${alertas.length ? `<div class="cards"><div class="card c4"><small>Vencidos</small><b>${vencidos}</b><em>precisam ser refeitos</em></div><div class="card c5"><small>Vencem em até 30 dias</small><b>${alertas.length - vencidos}</b><em>programar a realização</em></div></div>
+        <div class="tabela"><table><thead><tr><th>Colaborador</th><th>Item</th><th>Realizado em</th><th>Vence em</th><th>Situação</th><th></th></tr></thead><tbody>
+        ${alertas.map(a => `<tr><td>${esc(a.m.nome)}</td><td>${esc(a.nome)}</td><td>${fmtData(a.realizado) || '—'}</td><td>${fmtData(a.vence)}</td><td>${chipVenc(a.vence)}</td><td>${ehAdmin() ? `<button class="btn claro mini" data-mot="${a.m.id}">✎</button>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="vazio">✔ Nada vencido nem vencendo nos próximos 30 dias.</div>'}</div>
       <div class="equipe">${cards || '<div class="vazio">Nenhum colaborador cadastrado.</div>'}</div>`;
   };
   VIEWS.equipe.ligar = () => {
     $('#novoMot')?.addEventListener('click', () => formMotorista());
+    $('#cfgAviso')?.addEventListener('click', configurarAviso);
     $$('[data-mot]').forEach(b => b.addEventListener('click', () => formMotorista(byId('motoristas', b.dataset.mot))));
   };
+  function configurarAviso() {
+    modal('Aviso de vencimentos por e-mail', `<div class="form">
+      <label class="full">E-mail que recebe os avisos<input type="email" name="email" value="${esc(S.config?.email_avisos || '')}" placeholder="seu.email@empresa.com"></label>
+      <div class="full aviso">Todo dia de manhã o sistema confere CNH, liberações e treinamentos. Manda um e-mail quando um item fica a <b>30 dias</b> do vencimento, de novo a <b>7 dias</b> e no dia em que <b>vence</b>.</div></div>`, {
+      salvar: async m => {
+        const email = $('[name=email]', m).value.trim();
+        if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('E-mail inválido.', 'erro'); return false; }
+        const { error } = await sb.from('configuracoes').upsert({ chave: 'email_avisos', valor: email || null, updated_at: new Date().toISOString() });
+        if (error) { erro(error, 'Salvar e-mail'); return false; }
+        S.config = { ...S.config, email_avisos: email }; toast('E-mail salvo.', 'ok'); render();
+      }
+    });
+  }
 
   // ---------- Cadastros ----------
   VIEWS.cadastros = () => {
@@ -947,15 +1008,28 @@
       <label>Data de admissão<input type="date" name="admissao" value="${esc(m.admissao || '')}"></label>
       <label>Escolaridade<input name="escolaridade" value="${esc(m.escolaridade || '')}"></label>
       <label>Área de atuação${sel('area_atuacao', ['Interno', 'Externo', 'Interno e Externo'].map(x => [x, x]), m.area_atuacao, '—')}</label>
-      <label>Categoria da CNH<input name="cnh" value="${esc(m.cnh || '')}"></label>
-      <label>Data da 1ª habilitação<input type="date" name="primeira_habilitacao" value="${esc(m.primeira_habilitacao || '')}"></label>
-      <label>Liberação para dirigir<input name="liberacao_dirigir" value="${esc(m.liberacao_dirigir || '')}"></label>
-      <label>Tempo no processo do POOL<input name="inicio_pool" value="${esc(m.inicio_pool || '')}"></label>
+      <label>Início no POOL<input type="date" name="inicio_pool_data" value="${esc(m.inicio_pool_data || '')}"><small id="tempoPool">${m.inicio_pool_data ? duracao(m.inicio_pool_data) + ' no POOL' : m.inicio_pool ? 'antes: ' + esc(m.inicio_pool) : ''}</small></label>
       <label style="flex-direction:row;align-items:center;gap:8px">Ativo <input type="checkbox" name="ativo" ${m.ativo ? 'checked' : ''}></label>
-      <label class="full">Treinamentos concluídos<textarea name="treinamentos" placeholder="separe por ponto e vírgula">${esc(m.treinamentos || '')}</textarea></label></div>`;
+      <h4 class="full sec">Habilitação</h4>
+      <label>Categoria da CNH<input name="cnh" value="${esc(m.cnh || '')}" placeholder="Ex.: AD"></label>
+      <label>Data da 1ª habilitação<input type="date" name="primeira_habilitacao" value="${esc(m.primeira_habilitacao || '')}"></label>
+      <label>Vencimento da CNH<input type="date" name="cnh_vencimento" value="${esc(m.cnh_vencimento || '')}"></label>
+      <h4 class="full sec">Liberação para dirigir ${m.liberacao_dirigir ? `<small>(registro anterior: ${esc(m.liberacao_dirigir)})</small>` : ''}</h4>
+      <label>Usina · realizada em<input type="date" name="lib_usina_em" value="${esc(m.lib_usina_em || '')}"></label>
+      <label>Usina · vence em<input type="date" name="lib_usina_vence" value="${esc(m.lib_usina_vence || '')}"></label>
+      <label>Mina · realizada em<input type="date" name="lib_mina_em" value="${esc(m.lib_mina_em || '')}"></label>
+      <label>Mina · vence em<input type="date" name="lib_mina_vence" value="${esc(m.lib_mina_vence || '')}"></label>
+      <h4 class="full sec">Treinamentos <small>deixe "vence em" vazio quando o treinamento não tiver validade</small></h4>
+      <div class="full" id="treinBox"></div>
+      <div class="full"><button type="button" class="btn claro" id="maisTrein">＋ Adicionar treinamento</button></div>
+      <datalist id="lTrein">${[...new Set(S.treinamentos.map(t => t.nome))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>`;
     const md = modal(novo ? 'Novo colaborador' : 'Editar colaborador', corpo, {
       salvar: async el => {
+        lerTrein();
         const v = { ...lerForm(el), foto };
+        const tr = T.filter(t => t.nome.trim());
+        if (tr.some(t => t.vence_em && t.realizado_em && t.vence_em < t.realizado_em)) { toast('Há treinamento com vencimento antes da realização.', 'erro'); return false; }
+        v.treinamentos = tr.map(t => t.nome.trim()).join('; ') || null;
         if (!v.nome) { toast('Informe o nome.', 'erro'); return false; }
         v.matricula = (v.matricula || '').trim() || null;
         if (v.matricula && !/^\d{4}$/.test(v.matricula)) { toast('A matrícula deve ter 4 números (é a senha de acesso ao app).', 'erro'); return false; }
@@ -963,7 +1037,21 @@
         const q = novo ? sb.from('motoristas').insert(v) : sb.from('motoristas').update(v).eq('id', m.id);
         const { data, error } = await q.select();
         if (error) { erro(error, 'Salvar colaborador'); return false; }
-        data.forEach(r => aplicar('motoristas', novo ? 'INSERT' : 'UPDATE', r)); toast('Colaborador salvo.', 'ok'); render();
+        data.forEach(r => aplicar('motoristas', novo ? 'INSERT' : 'UPDATE', r));
+        // treinamentos: apaga os removidos, atualiza os existentes e cria os novos
+        const mid = data[0].id;
+        const antes = S.treinamentos.filter(t => t.motorista_id === mid).map(t => t.id);
+        const ficam = tr.filter(t => t.id).map(t => t.id);
+        const tirar = antes.filter(id => !ficam.includes(id));
+        try {
+          if (tirar.length) { const r = await sb.from('treinamentos').delete().in('id', tirar); if (r.error) throw r.error; tirar.forEach(id => aplicar('treinamentos', 'DELETE', null, { id })); }
+          const linhas = tr.map(t => ({ ...(t.id ? { id: t.id } : {}), motorista_id: mid, nome: t.nome.trim(), realizado_em: t.realizado_em || null, vence_em: t.vence_em || null, updated_at: new Date().toISOString() }));
+          for (const l of linhas) {
+            const r = l.id ? await sb.from('treinamentos').update(l).eq('id', l.id).select() : await sb.from('treinamentos').insert(l).select();
+            if (r.error) throw r.error; r.data.forEach(x => aplicar('treinamentos', l.id ? 'UPDATE' : 'INSERT', x));
+          }
+        } catch (e) { erro(e, 'Salvar treinamentos'); return false; }
+        toast('Colaborador salvo.', 'ok'); render();
       }
     });
     $('#fotoArq', md).addEventListener('change', async e => {
@@ -972,6 +1060,21 @@
       catch (err) { erro(err, 'Foto'); }
     });
     $('#fotoRem', md).addEventListener('click', () => { foto = null; $('#fotoPrev', md).textContent = iniciais(m.nome); });
+    // editor de treinamentos (um por linha, com datas)
+    const T = S.treinamentos.filter(t => t.motorista_id === m.id).sort((a, b) => a.nome.localeCompare(b.nome)).map(t => ({ ...t }));
+    function lerTrein() { $$('#treinBox .tr-l', md).forEach((l, i) => { T[i].nome = $('[data-t=nome]', l).value; T[i].realizado_em = $('[data-t=realizado_em]', l).value || null; T[i].vence_em = $('[data-t=vence_em]', l).value || null; }); }
+    function pintarTrein() {
+      $('#treinBox', md).innerHTML = T.length ? `<div class="tr-cab"><span>Treinamento</span><span>Realizado em</span><span>Vence em</span><span></span></div>` + T.map((t, i) => `<div class="tr-l">
+        <input data-t="nome" value="${esc(t.nome || '')}" list="lTrein" placeholder="Ex.: NR20 - Básico">
+        <input data-t="realizado_em" type="date" value="${esc(t.realizado_em || '')}">
+        <input data-t="vence_em" type="date" value="${esc(t.vence_em || '')}">
+        <button type="button" class="btn claro mini" data-trx="${i}" title="Remover">✕</button>
+        <span class="tr-st">${t.vence_em ? chipVenc(t.vence_em) : ''}</span></div>`).join('') : '<div class="vazio">Nenhum treinamento cadastrado.</div>';
+      $$('[data-trx]', md).forEach(b => b.addEventListener('click', () => { lerTrein(); T.splice(+b.dataset.trx, 1); pintarTrein(); }));
+    }
+    pintarTrein();
+    $('#maisTrein', md).addEventListener('click', () => { lerTrein(); T.push({ nome: '', realizado_em: null, vence_em: null }); pintarTrein(); $$('#treinBox [data-t=nome]', md).pop()?.focus(); });
+    $('[name=inicio_pool_data]', md).addEventListener('change', e => { $('#tempoPool', md).textContent = e.target.value ? duracao(e.target.value) + ' no POOL' : ''; });
   }
 
   function formTipo(t = { cor: CORES[S.tipos.length % CORES.length], ativo: true }) {
