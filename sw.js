@@ -1,6 +1,6 @@
 // Service worker do app do motorista: guarda as telas no celular para abrir e funcionar sem internet.
 // Os dados das viagens ficam no próprio app (fila de envio); aqui só cuidamos dos arquivos.
-const CACHE = 'pool-motorista-v9';
+const CACHE = 'pool-motorista-v10';
 const ARQUIVOS = ['motorista.html', 'js/config.js', 'js/ditado.js', 'js/motorista.js', 'manifest.webmanifest', 'img/app-192.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js'];
 

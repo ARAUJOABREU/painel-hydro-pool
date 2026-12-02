@@ -429,3 +429,4 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .carro-vivo span{font-size:15px}.carro-vivo small{font-weight:400;opacity:.85}
 .carro-vivo.parado{background:#757575}
 .leg-carro{margin-top:6px;font-size:11px;line-height:1.35}.leg-carro i{opacity:.75}
+.carros-info{margin:0 0 8px;font-size:13px;color:var(--txt2,#555)}

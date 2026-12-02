@@ -342,8 +342,8 @@
       <div class="heroes">${hero}</div>
       ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
 
-      <div class="painel mapa-rotas"><h3><b class="h3t">Mapa das rotas e do movimento</b> <span id="mapaRotasInfo">viagens do filtro atual · use a rodinha do mouse para dar zoom</span></h3>
-        <div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div></div>
+      <div class="painel mapa-rotas"><h3><b class="h3t">Mapa das rotas e do movimento</b> <span id="mapaRotasInfo">viagens do filtro atual · dois dedos ou a rodinha do mouse para dar zoom</span></h3>
+        <div id="carrosInfo" class="carros-info">🚐 Procurando carros ao vivo…</div><div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div></div>
 
       <h2 class="secao"><i style="background:var(--c-interno)"></i>Atendimentos do POOL Interno <small>atendimento ao público · medido à parte</small></h2>
       <div class="grid g3">
@@ -1619,8 +1619,16 @@
       mk.setTooltipContent(dica);
     });
     [...M.marcas.keys()].forEach(k => { if (!vivos.has(k)) { M.camada.removeLayer(M.marcas.get(k)); M.marcas.delete(k); } });
+    const agora = (S.carros || []).filter(c => Date.now() - new Date(c.em) < 10 * 60000).length;
+    const inf = document.getElementById('carrosInfo');
+    if (inf) inf.innerHTML = agora ? `🚐 <b>${agora}</b> carro(s) ao vivo agora` : vivos.size ? `🚐 ${vivos.size} carro(s) sem sinal há mais de 10 min` : '🚐 Nenhum celular enviando localização agora — abra o app POOL Motorista (APK) e escolha o carro';
   }
   setInterval(atualizarCarros, 30000);
+  // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
+  const VERSAO = '202612022300';
+  setInterval(async () => {
+    try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
+  }, 5 * 60000);
 
   // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
   function camadaSatelite(L, mapa) {

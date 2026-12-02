@@ -272,6 +272,23 @@
     enviando = false; statusRede();
     return n;
   }
+  // confirma de verdade: pergunta ao servidor quando ele recebeu a última posição deste carro
+  let ultPosCelular = 0, ultNaCentral = null, erroGps = '';
+  function statusLocalizacao() {
+    if (!S.mot || !S.vei) return '';
+    const seg = ultNaCentral ? Math.round((Date.now() - ultNaCentral) / 1000) : null;
+    const quando = seg == null ? '' : seg < 60 ? 'há poucos segundos' : seg < 3600 ? `há ${Math.round(seg / 60)} min` : 'há mais de 1 h';
+    if (erroGps) return `<div class="loc-st ruim">⚠ ${esc(erroGps)}</div>`;
+    if (seg != null && seg < 180) return `<div class="loc-st bom">📡 A central está vendo o ${esc(S.vei.codigo)} no mapa · última posição ${quando}${nativo() ? ' · ligado o tempo todo' : ''}</div>`;
+    if (!ultPosCelular) return '<div class="loc-st espera">📡 Procurando o sinal do GPS… (fique em local aberto)</div>';
+    return `<div class="loc-st espera">📡 GPS ok, enviando para a central…${quando ? ' (última recebida ' + quando + ')' : ''}</div>`;
+  }
+  async function conferirNaCentral() {
+    if (!S.vei || !navigator.onLine) return;
+    try { const { data } = await sb.from('posicao_atual').select('em').eq('veiculo_id', S.vei.id).maybeSingle(); ultNaCentral = data?.em ? new Date(data.em).getTime() : null; } catch { }
+    statusRede();
+  }
+  setInterval(conferirNaCentral, 20000);
   function statusRede() {
     const p = fila().filter(o => o.op !== 'passagem').length, on = navigator.onLine;
     const el = $('#rede'); if (!el) return;
@@ -279,6 +296,7 @@
     const mon = (typeof monitores === 'function' ? monitores() : []).flatMap(m => m.destinos.filter(x => !x.hora).map(x => x.nome));
     el.innerHTML = on ? (p ? `⏳ ${p} viagem(ns) aguardando envio <button type="button" id="enviarJa">Enviar agora</button>` : '🟢 Online · tudo enviado')
       : `📴 Sem internet${p ? ` · ${p} viagem(ns) guardada(s) no celular` : ''} — pode continuar usando`;
+    el.innerHTML += statusLocalizacao();
     if (mon.length) el.innerHTML += `<div class="gps-on">📍 GPS acompanhando a chegada em ${esc([...new Set(mon)].join(', '))}</div>`;
     $('#enviarJa')?.addEventListener('click', async () => { const n = await sincronizar(); toast(n ? `${n} viagem(ns) enviada(s).` : 'Ainda não deu para enviar.'); if (n && S.mot && S.vei && $('#nova')) telaPrincipal(); });
   }
@@ -435,7 +453,9 @@
     const ativo = S.mot && S.vei && navigator.geolocation;
     if (!ativo) { if (vigia != null) { navigator.geolocation.clearWatch(vigia); vigia = null; } statusRede(); return; }
     ligarRastreioNativo();
-    if (vigia == null) vigia = navigator.geolocation.watchPosition(p => novaPosicao(p.coords, p.timestamp || Date.now()), () => { }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+    setTimeout(conferirNaCentral, 4000);
+    if (vigia == null) vigia = navigator.geolocation.watchPosition(p => { const novo = !ultPosCelular || erroGps; ultPosCelular = Date.now(); erroGps = ''; novaPosicao(p.coords, p.timestamp || Date.now()); if (novo) statusRede(); },
+      e => { erroGps = e.code === 1 ? 'Localização bloqueada: permita a localização para o app POOL (Configurações → Apps → POOL Motorista → Permissões → Localização → Permitir o tempo todo)' : e.code === 2 ? 'GPS desligado: ligue a Localização do celular' : ''; statusRede(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
     // com chegada para acompanhar, mantém a tela acesa (o GPS do navegador para com a tela apagada)
     if (monitores().length && !nativo() && 'wakeLock' in navigator && !travaTela) navigator.wakeLock.request('screen').then(t => { travaTela = t; t.addEventListener('release', () => { travaTela = null; }); }).catch(() => { });
     if (!monitores().length && travaTela) { travaTela.release().catch(() => { }); travaTela = null; }
@@ -476,7 +496,7 @@
     const F = guarda.ler('posFila', []);
     F.push({ veiculo_id: S.vei.id, motorista_id: S.mot.id, lat: +co.latitude.toFixed(6), lng: +co.longitude.toFixed(6), precisao: co.accuracy ? Math.round(co.accuracy) : null, velocidade: co.speed != null ? +co.speed.toFixed(1) : null, em: new Date(ts).toISOString(), fonte: 'navegador' });
     guarda.gravar('posFila', F.slice(-3000));
-    if (F.length >= 3) enviarPosicoes();
+    if (F.length >= 1) enviarPosicoes();
   }
   // entrou numa cerca: a passagem já foi gravada à parte (para conferência no painel);
   // a viagem fica como o motorista lançou, sem mudar nenhum horário
@@ -819,7 +839,11 @@
   }
 
   // ---------- início ----------
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+    let recarregou = false; // versão nova instalada: recarrega uma vez para usar (fora da tela de viagem)
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!recarregou && !$('#ditarBox')) { recarregou = true; location.reload(); } });
+  }
   (async () => {
     tela.innerHTML = '<div class="vazio">Abrindo…</div>';
     statusRede();
