@@ -277,26 +277,57 @@
   }
   const avatar = m => m.foto ? `<img src="${esc(m.foto)}" alt="">` : `<span class="av" aria-hidden="true">${esc(m.nome.split(' ').map(p => p[0]).slice(0, 2).join(''))}</span>`;
 
+  // ---------- entrada pela matrícula (4 dígitos cadastrados em Equipe) ----------
+  const resumo = async t => {
+    try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('pool:' + t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+    catch { return 'x' + [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16); }
+  };
+  async function entrar(mat) {
+    const h = await resumo(mat);
+    const salvos = guarda.ler('acessos', {});
+    try {
+      if (!navigator.onLine) throw new Error('offline');
+      const { data, error } = await comTempo(sb.rpc('entrar_app', { mat }), 8000);
+      if (error) throw error;
+      const p = (data || [])[0];
+      if (!p) { delete salvos[h]; guarda.gravar('acessos', salvos); return null; }
+      salvos[h] = { id: p.id, nome: p.nome, funcao: p.funcao }; guarda.gravar('acessos', salvos); // permite entrar sem internet depois
+      return p;
+    } catch (e) {
+      if (salvos[h]) return salvos[h];
+      throw new Error(navigator.onLine ? 'Não consegui conferir a matrícula agora. Tente de novo.' : 'Sem internet: só entra sem sinal quem já entrou uma vez neste celular.');
+    }
+  }
   function telaMotorista() {
     cabecalho();
-    tela.innerHTML = `<h2>Quem é você?</h2><p>Toque no seu nome.</p>
-      <input id="filtro" type="search" placeholder="Procurar nome…" aria-label="Procurar motorista">
-      <div class="lista-sel" id="lst" style="margin-top:10px"></div>`;
-    const pinta = () => {
-      const q = $('#filtro').value.toLowerCase();
-      $('#lst').innerHTML = S.motoristas.filter(m => m.nome.toLowerCase().includes(q))
-        .map(m => `<button class="pessoa" data-id="${m.id}">${avatar(m)}${esc(m.nome)}</button>`).join('') || '<div class="vazio">Nenhum nome encontrado.</div>';
-      $$('#lst .pessoa').forEach(b => b.onclick = () => {
-        const m = S.motoristas.find(x => x.id === b.dataset.id);
-        S.mot = { id: m.id, nome: m.nome }; guarda.gravar('mot', S.mot); telaVeiculo();
-      });
+    let mat = '';
+    tela.innerHTML = `<div class="entrar">
+      <h2>Entrar</h2><p>Digite sua <b>matrícula</b> (4 números).</p>
+      <div class="caixas" id="caixas" aria-live="polite" aria-label="Matrícula digitada">${'<span></span>'.repeat(4)}</div>
+      <p id="msgEntrar" class="dica" role="alert"></p>
+      <div class="teclado" role="group" aria-label="Teclado numérico">
+        ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-n="${n}">${n}</button>`).join('')}
+        <button type="button" data-apaga aria-label="Apagar">⌫</button><button type="button" data-n="0">0</button><button type="button" data-limpa aria-label="Limpar">✕</button>
+      </div></div>`;
+    const pinta = () => $$('#caixas span').forEach((c, i) => { c.textContent = mat[i] ? '●' : ''; c.classList.toggle('cheia', !!mat[i]); });
+    const tenta = async () => {
+      $('#msgEntrar').textContent = 'Conferindo…';
+      try {
+        const p = await entrar(mat);
+        if (!p) { $('#msgEntrar').innerHTML = '⚠ Matrícula não encontrada. Confira com a coordenação (cadastro em Equipe).'; falarSeLigado('Matrícula não encontrada'); mat = ''; pinta(); return; }
+        S.mot = { id: p.id, nome: p.nome, funcao: p.funcao || '' }; guarda.gravar('mot', S.mot);
+        toast(`Olá, ${p.nome.split(' ')[0]}!`); telaVeiculo();
+      } catch (e) { $('#msgEntrar').textContent = '⚠ ' + e.message; mat = ''; pinta(); }
     };
-    $('#filtro').oninput = pinta; pinta();
+    $$('.teclado [data-n]').forEach(b => b.onclick = () => { if (mat.length < 4) { mat += b.dataset.n; pinta(); if (navigator.vibrate) navigator.vibrate(15); if (mat.length === 4) tenta(); } });
+    $('[data-apaga]').onclick = () => { mat = mat.slice(0, -1); pinta(); };
+    $('[data-limpa]').onclick = () => { mat = ''; pinta(); $('#msgEntrar').textContent = ''; };
+    falarSeLigado('Digite sua matrícula de 4 números');
   }
 
   function telaVeiculo() {
     cabecalho();
-    tela.innerHTML = `<h2>Qual carro você está usando hoje?</h2>
+    tela.innerHTML = `<h2>Olá, ${esc(S.mot.nome.split(' ')[0])}! Qual carro você está usando hoje?</h2>
       <div class="lista-sel">${S.veiculos.map(v => `<button class="pessoa" data-id="${v.id}"><span class="av" aria-hidden="true">🚐</span>${esc(v.codigo)}</button>`).join('')}</div>
       <button class="btn claro" id="novoCarro">＋ Adicionar outro carro</button>
       <div class="card" id="boxCarro" hidden>
@@ -305,7 +336,7 @@
         <p id="prevCarro" class="dica">Padrão: primeira palavra em MAIÚSCULAS + espaço + 3 números. Ex.: POOL 004, RESERVA 008.</p>
         <button class="btn" id="salvarCarro">✔ Salvar carro</button>
       </div>
-      <button class="btn claro" id="trocar">← Não sou ${esc(S.mot.nome.split(' ')[0])}</button>`;
+      <button class="btn claro" id="trocar">← Sair (não sou ${esc(S.mot.nome.split(' ')[0])})</button>`;
     $('#novoCarro').onclick = () => { $('#boxCarro').hidden = false; $('#codCarro').focus(); };
     $('#codCarro').oninput = () => {
       const c = codigoCarro($('#codCarro').value);
@@ -363,7 +394,7 @@
         </div>`; }).join('') : '<div class="card vazio">Nenhuma viagem registrada hoje.<br>Toque em <b>Nova viagem</b> abaixo.</div>'}
       <div class="duo" style="margin-top:14px">
         <button class="btn claro" id="trocarCarro">🚐 Trocar carro</button>
-        <button class="btn claro" id="sair">👤 Trocar motorista</button>
+        <button class="btn claro" id="sair">🚪 Sair</button>
       </div>`;
     document.body.insertAdjacentHTML('beforeend', '<div class="rodape"><button class="btn" id="nova">＋ Nova viagem</button></div>');
     $('#nova').onclick = () => telaViagem();

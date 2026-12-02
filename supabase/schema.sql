@@ -318,3 +318,13 @@ grant all on public.tempos_rota to service_role;
 alter table public.demandas add column if not exists viagem_id uuid;
 alter table public.demandas add column if not exists hora_destino_estimada boolean default false;
 create index if not exists demandas_viagem_idx on public.demandas (viagem_id);
+
+-- acesso ao app do motorista pela matrícula (4 números, cadastro em Equipe)
+create unique index if not exists motoristas_matricula_unica on public.motoristas (trim(matricula)) where coalesce(trim(matricula),'') <> '';
+create or replace function public.entrar_app(mat text) returns table(id uuid, nome text, funcao text, foto text)
+language sql stable security definer set search_path = public as $$
+  select m.id, m.nome, m.funcao, m.foto from public.motoristas m
+  where m.ativo and coalesce(trim(m.matricula),'') <> '' and trim(m.matricula) = trim(mat) limit 1;
+$$;
+revoke execute on function public.entrar_app(text) from public;
+grant execute on function public.entrar_app(text) to anon, authenticated;

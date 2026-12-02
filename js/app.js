@@ -704,6 +704,7 @@
         <div class="foto">${m.foto ? `<img src="${esc(m.foto)}" alt="Foto de ${esc(m.nome)}">` : iniciais(m.nome)}</div>
         <div class="info"><h3>${esc(m.nome)}</h3><div class="papel">${esc(m.funcao || '')}${m.ativo ? '' : ' · inativo'}</div>
           <dl>${linhas.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+          ${m.ativo && !/^\d{4}$/.test((m.matricula || '').trim()) ? '<div class="aviso-mat">⚠ Sem matrícula de 4 números: não consegue entrar no app do POOL</div>' : ''}
           ${m.treinamentos ? `<div style="margin-top:8px;font-size:11px;color:var(--suave)"><b>Treinamentos:</b> ${esc(m.treinamentos)}</div>` : ''}
           ${ehAdmin() ? `<div class="rodape-p"><button class="btn claro mini" data-mot="${m.id}">✎ Editar</button></div>` : ''}
         </div></article>`;
@@ -942,7 +943,7 @@
         <div class="acoes"><label class="btn claro" style="cursor:pointer">📷 Escolher foto<input type="file" accept="image/*" id="fotoArq" hidden></label><button class="btn claro" type="button" id="fotoRem">Remover foto</button></div></div>
       <label class="full">Nome completo<input name="nome" value="${esc(m.nome || '')}" required></label>
       <label>Função<input name="funcao" value="${esc(m.funcao || '')}"></label>
-      <label>Matrícula<input name="matricula" value="${esc(m.matricula || '')}"></label>
+      <label>Matrícula (4 números · acesso ao app)<input name="matricula" value="${esc(m.matricula || '')}" inputmode="numeric" maxlength="4" placeholder="0000"></label>
       <label>Data de admissão<input type="date" name="admissao" value="${esc(m.admissao || '')}"></label>
       <label>Escolaridade<input name="escolaridade" value="${esc(m.escolaridade || '')}"></label>
       <label>Área de atuação${sel('area_atuacao', ['Interno', 'Externo', 'Interno e Externo'].map(x => [x, x]), m.area_atuacao, '—')}</label>
@@ -956,6 +957,9 @@
       salvar: async el => {
         const v = { ...lerForm(el), foto };
         if (!v.nome) { toast('Informe o nome.', 'erro'); return false; }
+        v.matricula = (v.matricula || '').trim() || null;
+        if (v.matricula && !/^\d{4}$/.test(v.matricula)) { toast('A matrícula deve ter 4 números (é a senha de acesso ao app).', 'erro'); return false; }
+        if (v.matricula && S.motoristas.some(x => x.id !== m.id && (x.matricula || '').trim() === v.matricula)) { toast('Esta matrícula já é de outro colaborador.', 'erro'); return false; }
         const q = novo ? sb.from('motoristas').insert(v) : sb.from('motoristas').update(v).eq('id', m.id);
         const { data, error } = await q.select();
         if (error) { erro(error, 'Salvar colaborador'); return false; }

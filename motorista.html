@@ -87,6 +87,13 @@
     .rede.off{background:#f6e3de;color:#8a2f1f}
     .rede button{margin-left:6px;border:0;border-radius:8px;padding:6px 10px;font-weight:800;background:#7a5b00;color:#fff;min-height:36px}
     .pend-tag{color:#7a5b00!important;font-weight:700}
+    .entrar{max-width:420px;margin:0 auto;text-align:center}
+    .caixas{display:flex;justify-content:center;gap:12px;margin:14px 0}
+    .caixas span{width:58px;height:66px;border:3px solid var(--borda);border-radius:14px;background:#fff;display:flex;align-items:center;justify-content:center;font-size:1.8rem;color:var(--roxo)}
+    .caixas span.cheia{border-color:var(--roxo)}
+    .teclado{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px}
+    .teclado button{min-height:72px;font-size:1.8rem;font-weight:800;border-radius:16px;border:2px solid var(--borda);background:#fff;color:var(--txt);cursor:pointer}
+    .teclado button:active{background:var(--roxo);color:#fff}
     .pass.falta{border-color:#e8cf6b;background:#fffbea}
     .pass select{width:100%;font-size:1.05rem;padding:12px;border:2px solid var(--borda);border-radius:12px;min-height:56px;background:#fff;color:var(--txt)}
     @media (max-width:420px){header{padding:8px 10px;flex-wrap:nowrap}header h1{font-size:.9rem;min-width:0}header small{font-size:.72rem}.ac{gap:4px}.ac button{min-width:44px;min-height:44px;font-size:.85rem}main{padding:10px}.card{padding:12px}label{margin-top:12px}}
@@ -106,8 +113,8 @@
   <main id="tela" aria-live="polite"></main>
   <div id="toast" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js?v=202612021510"></script>
-  <script src="js/ditado.js?v=202612021510"></script>
-  <script src="js/motorista.js?v=202612021510"></script>
+  <script src="js/config.js?v=202612021545"></script>
+  <script src="js/ditado.js?v=202612021545"></script>
+  <script src="js/motorista.js?v=202612021545"></script>
 </body>
 </html>
