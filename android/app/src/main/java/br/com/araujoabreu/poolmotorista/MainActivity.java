@@ -8,6 +8,9 @@ import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.Manifest;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.content.pm.PackageManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -31,6 +34,9 @@ public class MainActivity extends Activity {
     private static final String HOST = "araujoabreu.github.io";
     private static final int PEDIDO_VOZ = 7;
     private static final int PEDIDO_GPS = 8;
+    private static final int PEDIDO_RASTREIO = 9;
+    private static final int PEDIDO_FUNDO = 10;
+    private String cfgPendente = null;
     private String geoOrigem = null;
     private GeolocationPermissions.Callback geoCb = null;
     private WebView web;
@@ -48,7 +54,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.1");
+        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.2");
         s.setGeolocationEnabled(true);
         web.setWebChromeClient(new WebChromeClient() {
             // GPS do app: libera a localização para a página do POOL (a permissão do Android é pedida uma vez)
@@ -103,6 +109,18 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void calar() { if (tts != null) tts.stop(); }
+
+        // localização o tempo todo: serviço do Android que envia a posição do carro mesmo com a tela apagada
+        @JavascriptInterface
+        public void iniciarRastreio(String cfg) { runOnUiThread(() -> { cfgPendente = cfg; pedirPermissoesRastreio(); }); }
+
+        @JavascriptInterface
+        public void pararRastreio() {
+            runOnUiThread(() -> {
+                getSharedPreferences(RastreioService.PREF, MODE_PRIVATE).edit().putBoolean("ligado", false).apply();
+                stopService(new Intent(MainActivity.this, RastreioService.class));
+            });
+        }
     }
 
     private void devolver(String js) { runOnUiThread(() -> web.evaluateJavascript(js, null)); }
@@ -118,9 +136,43 @@ public class MainActivity extends Activity {
         else devolver("window.__vozResultado && window.__vozResultado(" + id + "," + new JSONArray(r).toString() + ")");
     }
 
+    private boolean tem(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+
+    // ordem: localização → notificação → "permitir o tempo todo" → bateria sem restrição → liga o serviço
+    private void pedirPermissoesRastreio() {
+        java.util.List<String> faltam = new java.util.ArrayList<>();
+        if (!tem(Manifest.permission.ACCESS_FINE_LOCATION)) { faltam.add(Manifest.permission.ACCESS_FINE_LOCATION); faltam.add(Manifest.permission.ACCESS_COARSE_LOCATION); }
+        if (Build.VERSION.SDK_INT >= 33 && !tem("android.permission.POST_NOTIFICATIONS")) faltam.add("android.permission.POST_NOTIFICATIONS");
+        if (!faltam.isEmpty()) { requestPermissions(faltam.toArray(new String[0]), PEDIDO_RASTREIO); return; }
+        if (Build.VERSION.SDK_INT >= 29 && !tem(Manifest.permission.ACCESS_BACKGROUND_LOCATION) && !getSharedPreferences(RastreioService.PREF, MODE_PRIVATE).getBoolean("pediuFundo", false)) {
+            getSharedPreferences(RastreioService.PREF, MODE_PRIVATE).edit().putBoolean("pediuFundo", true).apply();
+            new android.app.AlertDialog.Builder(this).setTitle("Localização o tempo todo")
+                .setMessage("Para a central ver o carro e registrar as chegadas mesmo com a tela apagada, escolha \"Permitir o tempo todo\" na próxima tela.")
+                .setPositiveButton("Continuar", (d, w) -> requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, PEDIDO_FUNDO))
+                .setNegativeButton("Agora não", (d, w) -> ligarServico()).show();
+            return;
+        }
+        ligarServico();
+    }
+
+    private void ligarServico() {
+        if (cfgPendente == null || !tem(Manifest.permission.ACCESS_FINE_LOCATION)) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (Build.VERSION.SDK_INT >= 23 && !pm.isIgnoringBatteryOptimizations(getPackageName()) && !getSharedPreferences(RastreioService.PREF, MODE_PRIVATE).getBoolean("pediuBateria", false)) {
+                getSharedPreferences(RastreioService.PREF, MODE_PRIVATE).edit().putBoolean("pediuBateria", true).apply();
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+            }
+        } catch (Exception ignored) { }
+        Intent i = new Intent(this, RastreioService.class).putExtra("cfg", cfgPendente);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+    }
+
     @Override
     public void onRequestPermissionsResult(int pedido, String[] perms, int[] res) {
         super.onRequestPermissionsResult(pedido, perms, res);
+        if (pedido == PEDIDO_RASTREIO) { if (tem(Manifest.permission.ACCESS_FINE_LOCATION)) pedirPermissoesRastreio(); return; }
+        if (pedido == PEDIDO_FUNDO) { ligarServico(); return; }
         if (pedido == PEDIDO_GPS && geoCb != null) {
             boolean ok = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
             geoCb.invoke(geoOrigem, ok, false);

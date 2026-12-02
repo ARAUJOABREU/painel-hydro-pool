@@ -102,15 +102,17 @@
 
   async function carregar() {
     $('#main').innerHTML = '<div class="carregando"><div><div class="spin"></div>Carregando dados…</div></div>';
-    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config, locais, passagens] = await Promise.all([
+    const [motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config, locais, passagens, carrosAgora] = await Promise.all([
       buscarTudo('motoristas', 'nome'), buscarTudo('veiculos', 'codigo'), buscarTudo('tipos_demanda', 'nome'),
       buscarTudo('demandas', 'data'), buscarTudo('horas_extras', 'data'), SEM_LOGIN ? Promise.resolve([]) : buscarTudo('perfis', 'email'),
       buscarTudo('folhas', 'created_at').catch(() => []),
       buscarTudo('treinamentos', 'nome').catch(() => []),
       sb.from('configuracoes').select('*').then(r => r.data || []).catch(() => []),
       buscarTudo('locais', 'nome').catch(() => []),
-      buscarTudo('passagens_cerca', 'entrada').catch(() => [])
+      buscarTudo('passagens_cerca', 'entrada').catch(() => []),
+      sb.from('posicao_atual').select('*').then(r => r.data || []).catch(() => [])
     ]);
+    S.carros = carrosAgora;
     Object.assign(S, { locais, passagens, motoristas, veiculos, tipos, demandas, horas, perfis, folhas, treinamentos, config: Object.fromEntries(config.map(c => [c.chave, c.valor])) });
     if (SEM_LOGIN) {
       S.papel = 'admin';
@@ -128,6 +130,11 @@
   // ---------- Tempo real ----------
   const TAB = { motoristas: 'motoristas', veiculos: 'veiculos', tipos_demanda: 'tipos', demandas: 'demandas', horas_extras: 'horas', perfis: 'perfis', folhas: 'folhas', treinamentos: 'treinamentos', locais: 'locais', passagens_cerca: 'passagens' };
   function aplicar(tabela, tipo, novo, velho) {
+    if (tabela === 'posicao_atual') { // carro andando: só move o ícone no mapa, sem redesenhar a tela
+      S.carros = (S.carros || []).filter(c => c.veiculo_id !== (novo?.veiculo_id || velho?.veiculo_id));
+      if (tipo !== 'DELETE') S.carros.push(novo);
+      atualizarCarros(); return false;
+    }
     const k = TAB[tabela]; if (!k) return false;
     const lista = S[k];
     if (tipo === 'DELETE') {
@@ -1563,6 +1570,8 @@
     // cor pela intensidade (verde → amarelo → vermelho), igual ao mapa de calor
     const corDe = f => f > .66 ? '#e53935' : f > .33 ? '#fbc02d' : '#43a047';
     const linhas = L.layerGroup().addTo(mapa);
+    S._carrosMapa = { L, el, camada: L.layerGroup().addTo(mapa), marcas: new Map() };
+    atualizarCarros();
     let calor = null;
     const desenhar = geos => {
       linhas.clearLayers(); if (calor) mapa.removeLayer(calor);
@@ -1581,7 +1590,7 @@
     desenhar(R.map(r => [[r.o.lat, r.o.lng], [r.de.lat, r.de.lng]]));
     // legenda
     const leg = L.control({ position: 'bottomleft' });
-    leg.onAdd = () => { const d = L.DomUtil.create('div', 'leg-mapa'); d.innerHTML = '<b>Movimento</b><span style="background:linear-gradient(90deg,#2e7d32,#9ccc65,#fdd835,#fb8c00,#d32f2f)"></span><small>menos</small><small style="float:right">mais</small>'; return d; };
+    leg.onAdd = () => { const d = L.DomUtil.create('div', 'leg-mapa'); d.innerHTML = '<b>Movimento</b><span style="background:linear-gradient(90deg,#2e7d32,#9ccc65,#fdd835,#fb8c00,#d32f2f)"></span><small>menos</small><small style="float:right">mais</small><div class="leg-carro">🚐 carro ao vivo pelo celular<br><i>cinza = sem sinal há mais de 10 min</i></div>'; return d; };
     leg.addTo(mapa);
     $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 8).map((r, i) => `<div class="mr-l"><span class="mr-n" style="background:${corDe(r.n / maxR)}">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></div>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
       <p class="sub">${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados como cerca.` : ''} Traçado pelas estradas do OpenStreetMap; onde a via interna não existe no mapa, a rota aparece em linha reta.</p>`;
@@ -1589,6 +1598,29 @@
     const geos = await Promise.all(R.map(r => tracado(r.o, r.de)));
     if (document.body.contains(el)) desenhar(geos);
   }
+
+  // carros ao vivo: posição enviada pelo celular do motorista (app/APK) a cada ~15 s
+  function atualizarCarros() {
+    const M = S._carrosMapa; if (!M) return;
+    if (!document.body.contains(M.el)) { S._carrosMapa = null; return; }
+    const { L } = M, vivos = new Set();
+    (S.carros || []).forEach(c => {
+      const min = Math.max(0, Math.round((Date.now() - new Date(c.em)) / 60000));
+      if (min > 12 * 60) return; // posição de mais de 12 h: não mostra
+      vivos.add(c.veiculo_id);
+      const v = byId('veiculos', c.veiculo_id), m = byId('motoristas', c.motorista_id);
+      const quando = min < 1 ? 'agora' : min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h`;
+      const html = `<div class="carro-vivo${min > 10 ? ' parado' : ''}"><span>🚐</span><b>${esc(v?.codigo || 'carro')}</b><small>${quando}</small></div>`;
+      const dica = `${esc(v?.codigo || 'Carro')}${m ? ' · ' + esc(m.nome) : ''}<br>${c.local_nome ? '📍 em ' + esc(c.local_nome) + '<br>' : ''}${c.velocidade != null ? num(Math.round(c.velocidade * 3.6)) + ' km/h · ' : ''}${quando}`;
+      let mk = M.marcas.get(c.veiculo_id);
+      if (!mk) { mk = L.marker([c.lat, c.lng], { zIndexOffset: 1000 }).bindTooltip('', { direction: 'top', offset: [0, -14] }).addTo(M.camada); M.marcas.set(c.veiculo_id, mk); }
+      mk.setLatLng([c.lat, c.lng]);
+      mk.setIcon(L.divIcon({ className: '', html, iconSize: null, iconAnchor: [18, 14] }));
+      mk.setTooltipContent(dica);
+    });
+    [...M.marcas.keys()].forEach(k => { if (!vivos.has(k)) { M.camada.removeLayer(M.marcas.get(k)); M.marcas.delete(k); } });
+  }
+  setInterval(atualizarCarros, 30000);
 
   // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
   function camadaSatelite(L, mapa) {

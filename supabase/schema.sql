@@ -378,3 +378,7 @@ create policy publico_total on public.passagens_cerca for all to anon, authentic
 grant select, insert, update, delete on public.passagens_cerca to anon, authenticated; grant all on public.passagens_cerca to service_role;
 
 -- (02/12/2026) todas as cercas viraram polígono (16 cantos a partir do círculo), editáveis no mapa do painel
+
+-- ===== Rastreio ao vivo (2026-12): posicoes, posicao_atual, estado_cerca =====
+-- Tabelas, função dentro_cerca(), gatilho processar_posicao() (entrada/saída nas cercas calculadas no servidor)
+-- e limpeza diária (45 dias) aplicadas pela migração "rastreio_posicoes_cercas_servidor".

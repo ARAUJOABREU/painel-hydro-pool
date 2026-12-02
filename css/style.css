@@ -423,3 +423,9 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .leg-mapa{background:#000b;color:#fff;padding:6px 9px;border-radius:8px;font-size:11px;width:150px}
 .leg-mapa b{display:block;margin-bottom:4px}
 .leg-mapa span{display:block;height:8px;border-radius:4px;margin-bottom:2px}
+
+/* carros ao vivo no mapa */
+.carro-vivo{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:#1565c0;color:#fff;border:2px solid #fff;border-radius:14px;padding:2px 8px 2px 4px;font:600 12px/1.2 system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.45);transition:transform .2s}
+.carro-vivo span{font-size:15px}.carro-vivo small{font-weight:400;opacity:.85}
+.carro-vivo.parado{background:#757575}
+.leg-carro{margin-top:6px;font-size:11px;line-height:1.35}.leg-carro i{opacity:.75}

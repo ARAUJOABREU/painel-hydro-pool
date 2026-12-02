@@ -432,46 +432,51 @@
   let vigia = null, travaTela = null;
   function vigiarChegadas() {
     guarda.gravar('chegadas', monitores());
-    const ativo = S.mot && S.vei && (S.cercas || []).length && navigator.geolocation;
+    const ativo = S.mot && S.vei && navigator.geolocation;
     if (!ativo) { if (vigia != null) { navigator.geolocation.clearWatch(vigia); vigia = null; } statusRede(); return; }
+    ligarRastreioNativo();
     if (vigia == null) vigia = navigator.geolocation.watchPosition(p => novaPosicao(p.coords, p.timestamp || Date.now()), () => { }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
     // com chegada para acompanhar, mantém a tela acesa (o GPS do navegador para com a tela apagada)
-    if (monitores().length && 'wakeLock' in navigator && !travaTela) navigator.wakeLock.request('screen').then(t => { travaTela = t; t.addEventListener('release', () => { travaTela = null; }); }).catch(() => { });
+    if (monitores().length && !nativo() && 'wakeLock' in navigator && !travaTela) navigator.wakeLock.request('screen').then(t => { travaTela = t; t.addEventListener('release', () => { travaTela = null; }); }).catch(() => { });
     if (!monitores().length && travaTela) { travaTela.release().catch(() => { }); travaTela = null; }
     statusRede();
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') vigiarChegadas(); });
-  function gravarPassagem(P) {
-    const reg = { id: P.id, data: new Date(P.entrada).toLocaleDateString('en-CA'), local_id: P.local_id, local_nome: P.local_nome, motorista_id: S.mot?.id || null, veiculo_id: S.vei?.id || null,
-      entrada: new Date(P.entrada).toISOString(), saida: P.saida ? new Date(P.saida).toISOString() : null,
-      permanencia_s: P.saida ? Math.round((P.saida - P.entrada) / 1000) : null, sem_dados: !!P.sem_dados, origem: 'app' };
-    enfileirar({ op: 'passagem', k: chaveDia(), viagem_id: P.id, registro: reg, em: Date.now() });
-    sincronizar();
+  // posições do carro: vão para o servidor, que mostra o carro no mapa do painel e registra entrada/saída nas cercas.
+  // No APK, um serviço do Android envia a localização o tempo todo (mesmo com a tela apagada).
+  const nativo = () => !!(window.AndroidVoz && AndroidVoz.iniciarRastreio);
+  let rastreioDe = null;
+  function ligarRastreioNativo() {
+    if (!nativo() || !S.mot || !S.vei) return;
+    const k = S.mot.id + '|' + S.vei.id; if (rastreioDe === k) return;
+    rastreioDe = k;
+    try { AndroidVoz.iniciarRastreio(JSON.stringify({ url: CFG.SUPABASE_URL, chave: CFG.SUPABASE_KEY, veiculo_id: S.vei.id, motorista_id: S.mot.id, carro: S.vei.codigo, nome: S.mot.nome })); } catch { }
   }
+  function pararRastreio() { rastreioDe = null; if (nativo()) try { AndroidVoz.pararRastreio(); } catch { } }
+  let ultimoEnvio = null, enviandoPos = false;
+  async function enviarPosicoes() {
+    if (enviandoPos || !navigator.onLine) return;
+    const F = guarda.ler('posFila', []); if (!F.length) return;
+    enviandoPos = true;
+    try {
+      const lote = F.slice(0, 200);
+      const { error } = await sb.from('posicoes').insert(lote);
+      if (!error) guarda.gravar('posFila', guarda.ler('posFila', []).slice(lote.length));
+    } catch { } finally { enviandoPos = false; }
+  }
+  setInterval(enviarPosicoes, 15000);
   async function novaPosicao(co, ts) {
-    if (co.accuracy && co.accuracy > 80) return; // posição ruim demais para cerca
-    const E = guarda.ler('cercaEstado', {});
-    // muito tempo sem posição: fecha a passagem aberta como "sem dados"
-    if (E.aberta && E.ultimaPos && ts - E.ultimaPos > 120000) { gravarPassagem({ ...E.aberta, saida: E.aberta.ultimoDentro, sem_dados: true }); E.aberta = null; E.fora = 0; }
-    E.ultimaPos = ts;
-    const lat = co.latitude, lng = co.longitude, prec = Math.min(co.accuracy || 15, 15);
-    if (E.aberta) {
-      const c = (S.cercas || []).find(x => x.id === E.aberta.local_id);
-      if (c && dentroDe(c, lat, lng, prec + 20)) { E.aberta.ultimoDentro = ts; E.fora = 0; }
-      else if (++E.fora >= 2) { gravarPassagem({ ...E.aberta, saida: E.aberta.ultimoDentro }); E.aberta = null; E.fora = 0; }
-    }
-    if (!E.aberta) {
-      const c = (S.cercas || []).filter(x => dentroDe(x, lat, lng, prec)).sort((a, b) => distM(lat, lng, a.lat, a.lng) - distM(lat, lng, b.lat, b.lng))[0];
-      if (!c) E.cand = null;
-      else if (E.cand?.id === c.id) {
-        E.aberta = { id: novoId(), local_id: c.id, local_nome: c.nome, entrada: E.cand.ts, ultimoDentro: ts }; E.cand = null; E.fora = 0;
-        gravarPassagem(E.aberta);
-        guarda.gravar('cercaEstado', E);
-        await entrouNaCerca(c, E.aberta.entrada);
-      } else E.cand = { id: c.id, ts };
-    }
-    guarda.gravar('cercaEstado', E);
-    const el = $('#ondeAgora'); if (el) el.textContent = E.aberta ? `📍 Agora em ${E.aberta.local_nome}` : '';
+    if (co.accuracy && co.accuracy > 80) return;
+    const r = cercaEm(co.latitude, co.longitude, co.accuracy);
+    const el = $('#ondeAgora'); if (el) el.textContent = r?.dentro ? `📍 Agora em ${r.c.nome}` : '';
+    if (nativo() || !S.mot || !S.vei) return; // o serviço do APK já está enviando
+    // sem APK: envia enquanto o app está aberto (a cada 12 s ou 15 m andados)
+    if (ultimoEnvio && ts - ultimoEnvio.ts < 12000 && distM(co.latitude, co.longitude, ultimoEnvio.lat, ultimoEnvio.lng) < 15) return;
+    ultimoEnvio = { ts, lat: co.latitude, lng: co.longitude };
+    const F = guarda.ler('posFila', []);
+    F.push({ veiculo_id: S.vei.id, motorista_id: S.mot.id, lat: +co.latitude.toFixed(6), lng: +co.longitude.toFixed(6), precisao: co.accuracy ? Math.round(co.accuracy) : null, velocidade: co.speed != null ? +co.speed.toFixed(1) : null, em: new Date(ts).toISOString(), fonte: 'navegador' });
+    guarda.gravar('posFila', F.slice(-3000));
+    if (F.length >= 3) enviarPosicoes();
   }
   // entrou numa cerca: a passagem já foi gravada à parte (para conferência no painel);
   // a viagem fica como o motorista lançou, sem mudar nenhum horário
@@ -532,8 +537,8 @@
     document.body.insertAdjacentHTML('beforeend', '<div class="rodape"><button class="btn" id="nova">＋ Nova viagem</button></div>');
     $('#nova').onclick = () => telaViagem();
     $$('[data-ed]').forEach(b => b.onclick = () => telaViagem(S.viagens.find(v => v.key === b.dataset.ed)));
-    $('#trocarCarro').onclick = () => { S.vei = null; guarda.gravar('vei', null); telaVeiculo(); };
-    $('#sair').onclick = () => { S.mot = S.vei = null; guarda.gravar('mot', null); guarda.gravar('vei', null); telaMotorista(); };
+    $('#trocarCarro').onclick = () => { pararRastreio(); S.vei = null; guarda.gravar('vei', null); telaVeiculo(); };
+    $('#sair').onclick = () => { pararRastreio(); S.mot = S.vei = null; guarda.gravar('mot', null); guarda.gravar('vei', null); telaMotorista(); };
     falarSeLigado(`Folha ${S.folha || 'nova'}. ${S.viagens.length} viagens hoje.`);
   }
 
