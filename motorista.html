@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4A3041">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>POOL · Folha do Motorista</title>
+  <style>
+    :root{--roxo:#4A3041;--verde:#43807A;--tijolo:#B95946;--fundo:#F6F1EC;--card:#fff;--txt:#2b2026;--suave:#6f6268;--borda:#d9cec6;--fs:18px}
+    body.contraste{--roxo:#000;--verde:#005a2b;--tijolo:#a00000;--fundo:#fff;--card:#fff;--txt:#000;--suave:#000;--borda:#000}
+    body.contraste input,body.contraste .chip,body.contraste .card{border-width:3px}
+    *{box-sizing:border-box}
+    html{font-size:var(--fs)}
+    body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:var(--txt);line-height:1.35;padding-bottom:110px}
+    header{position:sticky;top:0;z-index:5;background:var(--roxo);color:#fff;padding:10px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    header h1{font-size:1.05rem;margin:0;flex:1;min-width:150px}
+    header small{display:block;font-weight:400;opacity:.85;font-size:.8rem}
+    .ac{display:flex;gap:6px}
+    .ac button{background:#ffffff22;color:#fff;border:2px solid #ffffff55;border-radius:10px;min-width:48px;min-height:48px;font-size:.95rem;font-weight:800;cursor:pointer}
+    main{max-width:720px;margin:0 auto;padding:14px}
+    h2{font-size:1.25rem;margin:.6em 0 .4em}
+    .card{background:var(--card);border:1px solid var(--borda);border-radius:16px;padding:14px;margin-bottom:12px}
+    label{display:block;font-weight:800;margin:14px 0 6px;font-size:1rem}
+    .campo{display:flex;gap:8px}
+    input,select{width:100%;font-size:1.1rem;padding:14px;border:2px solid var(--borda);border-radius:12px;background:#fff;color:var(--txt);min-height:56px}
+    input:focus,select:focus,button:focus-visible{outline:4px solid #f2b705;outline-offset:2px}
+    .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:60px;border:0;border-radius:14px;font-size:1.15rem;font-weight:800;cursor:pointer;background:var(--verde);color:#fff;margin-top:10px}
+    .btn.claro{background:#ece4dd;color:var(--txt)}
+    .btn.perigo{background:var(--tijolo)}
+    .btn.peq{min-height:56px;width:auto;padding:0 16px;margin:0;font-size:1rem;white-space:nowrap}
+    .mic{min-width:56px;min-height:56px;border-radius:12px;border:2px solid var(--borda);background:#fff;font-size:1.4rem;cursor:pointer}
+    .mic.ouvindo{background:var(--tijolo);color:#fff;border-color:var(--tijolo)}
+    .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+    .chip{border:2px solid var(--borda);background:#fff;border-radius:999px;padding:10px 14px;font-size:.95rem;font-weight:700;cursor:pointer;min-height:48px;color:var(--txt)}
+    .chip.on{background:var(--roxo);color:#fff;border-color:var(--roxo)}
+    .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .duo .chip{border-radius:14px;min-height:64px;font-size:1.1rem}
+    .lista-sel{display:grid;gap:10px}
+    .pessoa{display:flex;align-items:center;gap:12px;text-align:left;width:100%;min-height:64px;padding:10px 14px;border:2px solid var(--borda);border-radius:14px;background:#fff;font-size:1.05rem;font-weight:700;cursor:pointer;color:var(--txt)}
+    .pessoa img,.pessoa .av{width:48px;height:48px;border-radius:50%;object-fit:cover;background:#e7ddd5;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
+    .viagem{display:flex;gap:12px;align-items:flex-start}
+    .viagem .n{flex:none;width:44px;height:44px;border-radius:50%;background:var(--roxo);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+    .viagem .t{flex:1}
+    .viagem b{font-size:1.05rem}
+    .viagem small{color:var(--suave);display:block}
+    .tag{display:inline-block;border-radius:8px;padding:2px 8px;font-size:.8rem;font-weight:800;background:#e6f0ee;color:var(--verde)}
+    .tag.t{background:#f6e3de;color:var(--tijolo)}
+    .rodape{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--fundo);border-top:1px solid var(--borda)}
+    .rodape .btn{max-width:720px;margin:0 auto;font-size:1.25rem}
+    .folha{background:var(--roxo);color:#fff;border-radius:16px;padding:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+    .folha b{font-size:1.5rem}
+    .aviso{background:#fff7d6;border:2px solid #e8cf6b;border-radius:12px;padding:12px;margin:10px 0}
+    .vazio{text-align:center;color:var(--suave);padding:20px}
+    #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--txt);color:#fff;padding:14px 20px;border-radius:12px;font-weight:700;z-index:20;display:none;max-width:90%;text-align:center}
+    .sr{position:absolute;left:-9999px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="titulo">Folha do Motorista<small id="sub">Controle de Viagem · Serviço POOL</small></h1>
+    <div class="ac" role="toolbar" aria-label="Acessibilidade">
+      <button id="aMenos" aria-label="Diminuir letra">A−</button>
+      <button id="aMais" aria-label="Aumentar letra">A+</button>
+      <button id="aCont" aria-label="Alto contraste" aria-pressed="false">◐</button>
+      <button id="aFalar" aria-label="Ler a tela em voz alta">🔊</button>
+    </div>
+  </header>
+  <main id="tela" aria-live="polite"></main>
+  <div id="toast" role="status"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="js/config.js?v=202612021400"></script>
+  <script src="js/motorista.js?v=202612021400"></script>
+</body>
+</html>

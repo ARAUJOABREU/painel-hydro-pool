@@ -241,3 +241,16 @@ select.inl[data-campo=veiculo_id]{max-width:100px}
 
 .dia-f{display:flex;gap:4px;align-items:center}
 .filtros .dia-f input{min-width:140px}
+
+/* barra de progresso (envio/leitura) */
+.prog{position:relative;height:22px;min-width:190px;background:#e9e2db;border-radius:11px;overflow:hidden}
+.prog b{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#43807A,#2f7d67);border-radius:11px;transition:width .4s}
+.prog.lendo b{background:linear-gradient(90deg,#5B8DB8,#2b5a91);background-size:200% 100%;animation:fluxo 1.6s linear infinite}
+@keyframes fluxo{from{background-position:0 0}to{background-position:200% 0}}
+.prog span{position:relative;display:block;text-align:center;font-size:11px;font-weight:800;line-height:22px;color:#fff;text-shadow:0 1px 2px #0005}
+/* preencher várias linhas na conferência */
+.conf-massa{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#eef6f3;border:1px solid #cfe5dc;border-radius:10px;padding:8px 10px;font-size:12px}
+.conf-massa select,.conf-massa input{padding:6px 8px;border:1px solid #cfc4bb;border-radius:6px;font-size:12px;background:#fff}
+.conf-massa input{min-width:180px}
+.folha-ref{color:var(--verde2);font-weight:700;white-space:nowrap}
+.folha-ref a{text-decoration:none}

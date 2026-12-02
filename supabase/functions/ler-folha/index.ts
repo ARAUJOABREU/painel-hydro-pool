@@ -105,11 +105,15 @@ function instrucoes(ctx: Awaited<ReturnType<typeof contexto>>) {
 Cabeçalho: DATA e NÚMERO DO CARRO. Tabela "ROTAS INTERNAS" com linhas numeradas de 1 a 28 e as colunas:
 MOTORISTA | ROTA (origem X destino) | HORÁRIO QUE O PASSAGEIRO SOLICITOU O POOL | HORÁRIO QUE O POOL CHEGOU ATÉ O PASSAGEIRO | GERÊNCIA DE ÁREA | HYDRO | TERCEIROS | NOME DO CLIENTE | ASSINATURA DO CLIENTE.
 
+Data de hoje: ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}. As folhas são recentes: se o ano da DATA estiver ilegível ou parecer antigo, use o ano atual.
+
 Transcreva fielmente cada linha preenchida. Regras:
 - Ignore a coluna ASSINATURA e as linhas totalmente vazias.
-- Se houver aspas ou "idem" ("), copie o valor da linha de cima.
+- MOTORISTA: é comum o nome estar escrito só na 1ª linha, com um traço, seta ou linha vertical descendo pelas linhas seguintes. Nesse caso repita o mesmo motorista em TODAS as linhas preenchidas abaixo. Se houver outro nome mais abaixo, use esse novo nome a partir dali.
+- Se houver aspas, "idem" (") ou traço vertical em qualquer coluna, copie o valor da linha de cima.
 - Horários em HH:MM (24h). Se só houver a hora, use :00.
-- vinculo = "Hydro" se a coluna HYDRO estiver marcada, "Terceiro" se TERCEIROS estiver marcada, senão null.
+- HYDRO e TERCEIROS são duas colunas estreitas logo depois de GERÊNCIA DE ÁREA (a da esquerda é HYDRO, a da direita é TERCEIROS). Um "x", "✓", bolinha ou risco numa delas define o vínculo: vinculo = "Hydro" ou "Terceiro". Se a marca for um traço vertical atravessando várias linhas, aplique a todas essas linhas. Só use null se as duas estiverem realmente vazias.
+- NÚMERO DO CARRO pode ter mais de um carro (ex.: "RESERVA 002 / POOL 004"): transcreva como está.
 - Quando a escrita corresponder claramente a um nome destas listas, use a grafia da lista; se não corresponder, transcreva como está escrito e coloque o nome do campo em "duvidas".
 - Coloque em "duvidas" todo campo que você não conseguiu ler com segurança (use os nomes: ${CAMPOS.slice(1, -1).join(", ")}).
 - Não invente dados: campo em branco = null.

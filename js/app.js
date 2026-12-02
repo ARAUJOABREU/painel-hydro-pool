@@ -168,7 +168,7 @@
       if (f.gerencia && (d.gerencia || d.area || '') !== f.gerencia) return false;
       if (f.atendimento && atend(d) !== f.atendimento) return false;
       if (b) {
-        const txt = semAcento([d.origem, d.destino, d.rota, d.gerencia, d.area, d.solicitante, d.observacao, nomeMot(d.motorista_id), codVei(d.veiculo_id), tipoDe(d.tipo_id)?.nome, d.status, atend(d), d.canal].join(' '));
+        const txt = semAcento([d.origem, d.destino, d.rota, d.gerencia, d.area, d.solicitante, d.observacao, nomeMot(d.motorista_id), codVei(d.veiculo_id), tipoDe(d.tipo_id)?.nome, d.status, atend(d), d.canal, d.folha_numero ? 'folha ' + d.folha_numero + ' ' + d.folha_numero : ''].join(' '));
         if (!b.split(/\s+/).every(p => txt.includes(p))) return false;
       }
       return true;
@@ -190,7 +190,7 @@
       <label>Motorista<select data-f="motorista">${opcoes([['__sem', '— Sem motorista —'], ...S.motoristas.map(m => [m.id, m.nome])], f.motorista)}</select></label>
       <label>Atendimento<select data-f="atendimento">${opcoes(ATENDIMENTOS.map(a => [a, a]), f.atendimento)}</select></label>
       <label>Gerência/Área<select data-f="gerencia">${opcoes(ger.map(g => [g, g]), f.gerencia, 'Todas')}</select></label>
-      <label>Buscar<input type="search" data-f="busca" value="${esc(f.busca)}" placeholder="origem, destino, motivo…"></label>
+      <label>Buscar<input type="search" data-f="busca" value="${esc(f.busca)}" placeholder="origem, destino, nº da folha…"></label>
       <button class="btn claro" id="limparFiltros" type="button">Limpar</button>${extra}
     </div>`;
   }
@@ -315,7 +315,7 @@
     return `
       <div class="topo"><div><h1>Demandas</h1><p class="sub">POOL interno, extras e táxi em um só lugar · ${num(S.demandas.length)} registros</p></div>
         <div class="acoes">
-          ${ed ? '<button class="btn verde" id="novaDemanda">＋ Nova demanda</button><button class="btn" id="importar">⬆ Importar planilha</button>' : ''}
+          ${ed ? '<button class="btn verde" id="novaDemanda">＋ Nova demanda</button><button class="btn" id="importar">⬆ Importar planilha</button><button class="btn claro" id="editarMassa">✎ Editar em massa</button>' : ''}
           <button class="btn claro" id="exportar">⬇ Exportar Excel</button>
         </div></div>
       ${barraFiltros()}
@@ -342,7 +342,7 @@
     const traj = d.rota || [d.origem, d.destino].filter(Boolean).join(' → ');
     return `<tr data-id="${d.id}" class="${S.sel.has(d.id) ? 'marcada' : ''}">
       ${ed ? `<td class="sel"><input type="checkbox" class="marca" ${S.sel.has(d.id) ? 'checked' : ''}></td>` : ''}
-      <td>${d.folha_id ? `<a href="${esc(urlArquivo(byId('folhas', d.folha_id)))}" target="_blank" rel="noopener" title="Ver folha digitalizada (pág. ${d.folha_pagina || '?'}, linha ${d.folha_linha || '?'})">📄</a> ` : ''}${fmtData(d.data)}${d.hora ? `<br><small>${d.hora.slice(0, 5)}${d.hora_fim ? '–' + d.hora_fim.slice(0, 5) : ''}</small>` : ''}</td>
+      <td>${fmtData(d.data)}${d.hora ? `<br><small>${d.hora.slice(0, 5)}${d.hora_fim ? '–' + d.hora_fim.slice(0, 5) : ''}</small>` : ''}${d.folha_numero ? `<br><small class="folha-ref">${d.folha_id ? `<a href="${esc(urlArquivo(byId('folhas', d.folha_id)))}" target="_blank" rel="noopener" title="Ver folha digitalizada">📄</a>` : (d.origem_registro === 'app' ? '📱' : '📄')} Folha ${d.folha_numero}${d.folha_linha ? ' · L' + d.folha_linha : ''}</small>` : ''}</td>
       <td>${esc(d.canal)}</td>
       <td>${t ? `<span class="tipo-dot" style="background:${esc(t.cor)}"></span>${esc(t.nome)}` : '<span class="tag">Não classificado</span>'}</td>
       <td>${esc(d.gerencia || d.area || '')}</td>
@@ -379,6 +379,7 @@
     ligarFiltros();
     $$('.card-canal').forEach(c => c.addEventListener('click', () => { S.f.canal = S.f.canal === c.dataset.canal ? '' : c.dataset.canal; S.page = 0; render(true); }));
     $('#novaDemanda')?.addEventListener('click', () => formDemanda());
+    $('#editarMassa')?.addEventListener('click', editarEmMassa);
     $('#importar')?.addEventListener('click', abrirImportacao);
     $('#exportar').addEventListener('click', () => exportarDemandas(S._filtradas));
     $$('th[data-sort]').forEach(th => th.addEventListener('click', () => {
@@ -439,6 +440,52 @@
       toast(`${ids.length} demanda(s) atualizada(s).`, 'ok');
       S.sel.clear(); render(true);
     } catch (e) { erro(e, 'Atualização em lote'); }
+  }
+  function editarEmMassa() {
+    const ids = S.sel.size ? [...S.sel] : (S._filtradas || []).map(d => d.id);
+    if (!ids.length) return toast('Nenhuma demanda no filtro.', 'erro');
+    const NA = '__na', RM = '__rm';
+    const s2 = (name, lista, rm) => `<select name="${name}"><option value="${NA}">— não alterar —</option>${rm ? `<option value="${RM}">(deixar em branco)</option>` : ''}${lista.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select>`;
+    const t = (name, ph) => `<input name="${name}" placeholder="${ph || 'não alterar'}">`;
+    modal(`Editar em massa · ${num(ids.length)} demanda(s)`, `
+      <div class="aviso">${S.sel.size ? `Vai alterar as <b>${num(ids.length)} demandas selecionadas</b>.` : `Nenhuma linha marcada: vai alterar <b>todas as ${num(ids.length)} demandas do filtro atual</b>. Use os filtros (ex.: busca "folha 303") para escolher quais.`}
+        Só os campos preenchidos são alterados; o resto fica como está.</div>
+      <div class="form">
+        <label>Data<input type="date" name="data"></label>
+        <label>Canal${s2('canal', CANAIS.map(c => [c, c]))}</label>
+        <label>Tipo${s2('tipo_id', S.tipos.filter(x => x.ativo).map(x => [x.id, x.nome]), true)}</label>
+        <label>Status${s2('status', STATUS.map(x => [x, x]))}</label>
+        <label>Atendimento Araújo Abreu${s2('atendimento', ATENDIMENTOS.map(x => [x, x]))}</label>
+        <label>Prioridade${s2('prioridade', PRIORIDADES.map(x => [x, x]))}</label>
+        <label>Motorista${s2('motorista_id', S.motoristas.filter(m => m.ativo).map(m => [m.id, m.nome]), true)}</label>
+        <label>Veículo${s2('veiculo_id', S.veiculos.filter(v => v.ativo).map(v => [v.id, v.codigo]), true)}</label>
+        <label>Gerência solicitante${t('gerencia')}</label>
+        <label>Área / Gerência de área${t('area')}</label>
+        <label>Origem${t('origem')}</label>
+        <label>Destino${t('destino')}</label>
+        <label>Hydro / Terceiro${s2('vinculo', [['Hydro', 'Hydro'], ['Terceiro', 'Terceiro']], true)}</label>
+        <label>Avaliação${s2('avaliacao', [1, 2, 3, 4, 5].map(n => [String(n), estrelas(n)]), true)}</label>
+        <label class="full">Observação (substitui a atual)${t('observacao')}</label>
+      </div>`, {
+      salvar: async m => {
+        const patch = {};
+        $$('[name]', m).forEach(el => {
+          const v = el.value.trim();
+          if (!v || v === NA) return;
+          patch[el.name] = v === RM ? null : (['gerencia', 'area'].includes(el.name) ? v.toUpperCase() : el.name === 'avaliacao' ? +v : v);
+        });
+        if (!Object.keys(patch).length) { toast('Preencha ao menos um campo.', 'erro'); return false; }
+        if (!confirm(`Alterar ${Object.keys(patch).length} campo(s) em ${num(ids.length)} demanda(s)?`)) return false;
+        try {
+          for (let i = 0; i < ids.length; i += 200) {
+            const { data, error } = await sb.from('demandas').update(patch).in('id', ids.slice(i, i + 200)).select();
+            if (error) throw error;
+            data.forEach(r => aplicar('demandas', 'UPDATE', r));
+          }
+          toast(`${num(ids.length)} demanda(s) atualizada(s).`, 'ok'); S.sel.clear(); render(true);
+        } catch (e) { erro(e, 'Editar em massa'); return false; }
+      }
+    });
   }
   async function excluirDemandas(ids) {
     if (!ids.length) return;
@@ -891,7 +938,7 @@
           <td>${f.created_at ? new Date(f.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
           <td class="quebra"><a href="${esc(urlArquivo(f))}" target="_blank" rel="noopener">${esc(f.nome_arquivo || 'arquivo')}</a></td>
           <td>${f.paginas ?? '—'}</td><td>${info || '—'}</td><td>${linhasDe(f) || '—'}</td>
-          <td><span class="tag st-${STATUS_FOLHA[f.status] || ''}">${f.status === 'Lendo' ? `⏳ Lendo${f.paginas ? ` ${(f.conteudo?.paginas || []).length}/${f.paginas}` : '…'}` : esc(f.status)}</span>${f.erro ? `<br><small style="color:var(--tijolo)">${esc(f.erro)}</small>` : ''}</td>
+          <td>${barraProgresso(f) || `<span class="tag st-${STATUS_FOLHA[f.status] || ''}">${esc(f.status)}</span>`}${f.erro ? `<br><small style="color:${f.status === 'Erro' ? 'var(--tijolo)' : 'var(--suave)'}">${esc(f.erro)}</small>` : ''}</td>
           <td>${f.demandas_salvas || 0}</td>
           <td><div class="mini-acoes">
             ${['Em revisão', 'Concluída'].includes(f.status) ? `<button class="btn ${f.status === 'Concluída' ? 'claro' : 'verde'} mini" data-revisar="${f.id}">${f.status === 'Concluída' ? '✎ Corrigir' : '✔ Conferir'}</button>` : ''}
@@ -930,8 +977,9 @@
         aplicar('folhas', 'INSERT', f);
         const ext = (arq.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '');
         const path = `${f.created_at.slice(0, 7)}/${f.id}.${ext}`;
-        const up = await sb.storage.from('folhas').upload(path, arq, { contentType: arq.type, upsert: true });
-        if (up.error) throw up.error;
+        S.envios = S.envios || {}; S.envios[f.id] = 0; render(true);
+        await enviarComProgresso(path, arq, pct => { S.envios[f.id] = pct; atualizarBarra(f.id, pct, `Enviando ${pct}%`); });
+        delete S.envios[f.id];
         const { data: [f2], error: e2 } = await sb.from('folhas').update({ arquivo_path: path }).eq('id', f.id).select();
         if (e2) throw e2;
         aplicar('folhas', 'UPDATE', f2);
@@ -942,6 +990,38 @@
     }
     S.abrirAoLer = false;
     render(true);
+  }
+  // envio com porcentagem (XHR direto na API de arquivos do Supabase)
+  function enviarComProgresso(path, arq, aoProgredir) {
+    if (!CFG.SUPABASE_URL || !CFG.SUPABASE_KEY || !window.XMLHttpRequest) {
+      return sb.storage.from('folhas').upload(path, arq, { contentType: arq.type, upsert: true }).then(r => { if (r.error) throw r.error; aoProgredir(100); });
+    }
+    return new Promise((ok, falha) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `${CFG.SUPABASE_URL}/storage/v1/object/folhas/${path}`);
+      x.setRequestHeader('apikey', CFG.SUPABASE_KEY);
+      x.setRequestHeader('Authorization', 'Bearer ' + CFG.SUPABASE_KEY);
+      x.setRequestHeader('x-upsert', 'true');
+      x.setRequestHeader('Content-Type', arq.type || 'application/pdf');
+      x.upload.onprogress = e => { if (e.lengthComputable) aoProgredir(Math.round(e.loaded / e.total * 100)); };
+      x.onload = () => x.status < 300 ? (aoProgredir(100), ok()) : falha(new Error(`Envio do arquivo falhou (${x.status}): ${x.responseText.slice(0, 150)}`));
+      x.onerror = () => falha(new Error('Falha de conexão ao enviar o arquivo.'));
+      x.send(arq);
+    });
+  }
+  function atualizarBarra(id, pct, texto) {
+    const el = $(`[data-prog="${id}"]`); if (!el) return;
+    $('b', el).style.width = pct + '%'; $('span', el).textContent = texto;
+  }
+  function barraProgresso(f) {
+    let pct = null, txt = '';
+    if (S.envios && S.envios[f.id] != null) { pct = S.envios[f.id]; txt = `Enviando ${pct}%`; }
+    else if (f.status === 'Lendo') {
+      const lidas = (f.conteudo?.paginas || []).length, tot = f.paginas || 0;
+      pct = tot ? Math.round(lidas / tot * 100) : 3; txt = tot ? `Lendo ${lidas}/${tot} páginas · ${pct}%` : 'Preparando leitura…';
+    }
+    if (pct == null) return '';
+    return `<div class="prog ${f.status === 'Lendo' ? 'lendo' : ''}" data-prog="${f.id}"><b style="width:${Math.max(pct, 3)}%"></b><span>${txt}</span></div>`;
   }
   async function lerFolha(id, silencioso) {
     try {
@@ -1009,7 +1089,7 @@
         : `<img src="${esc(url)}" alt="Folha digitalizada">`;
     }
     function abas() {
-      $('#confAbas', md).innerHTML = C.paginas.map((p, i) => `<button class="aba ${i === pg ? 'ativa' : ''}" data-pg="${i}">Página ${p.pagina || i + 1}<small>${esc(p.data || 'sem data')}</small></button>`).join('');
+      $('#confAbas', md).innerHTML = C.paginas.map((p, i) => `<button class="aba ${i === pg ? 'ativa' : ''}" data-pg="${i}">${p.numero_folha ? `Folha nº ${p.numero_folha}` : `Página ${p.pagina || i + 1}`}<small>${esc(p.data || 'sem data')} · ${(p.linhas || []).length} linhas</small></button>`).join('');
       $$('[data-pg]', md).forEach(b => b.addEventListener('click', () => { pg = +b.dataset.pg; abas(); pagina(); doc(); }));
     }
     function sinal(ok) { return `<span class="${ok ? 'ok' : 'nok'}" title="${ok ? 'reconhecido' : 'não encontrado no cadastro'}">●</span>`; }
@@ -1020,7 +1100,14 @@
         <div class="conf-cab">
           <label>Data da folha<input type="date" data-cab="data" value="${esc(lerData(P.data) || '')}"></label>
           <label><span>Número do carro ${P.numero_carro ? sinal(vOk) : ''}</span><input data-cab="numero_carro" list="cfVei" value="${esc(P.numero_carro || '')}" placeholder="ex.: POOL 002"></label>
-          <span class="conf-cont">${P.linhas.length} linha(s)</span>
+          <span class="conf-cont"><b>${P.numero_folha ? `Folha nº ${P.numero_folha}` : 'Nº da folha: gerado ao salvar'}</b> · ${P.linhas.length} linha(s)</span>
+        </div>
+        <div class="conf-massa">
+          <b>Preencher várias linhas desta folha:</b>
+          <select id="mCampo">${[['motorista', 'Motorista'], ['origem', 'Origem'], ['destino', 'Destino'], ['gerencia', 'Gerência'], ['vinculo', 'Hydro / Terceiro']].map(([v, t]) => `<option value="${v}" ${v === (S._mCampo || 'motorista') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          <span id="mValorBox"></span>
+          <select id="mOnde"><option value="vazias">só nas linhas em branco</option><option value="todas">em todas as linhas</option></select>
+          <button class="btn verde mini" id="mAplicar">Aplicar</button>
         </div>
         <div class="tabela conf-tab"><table><thead><tr><th>Nº</th>${CAMPOS_LINHA.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>
         ${P.linhas.map((l, i) => {
@@ -1043,6 +1130,23 @@
         <datalist id="cfGer">${gers.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
         <datalist id="cfLoc">${locais.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
         <datalist id="cfVei">${S.veiculos.filter(v => v.ativo).map(v => `<option value="${esc(v.codigo)}">`).join('')}</datalist>`;
+      const campoM = () => $('#mCampo', md).value;
+      const caixaValor = () => {
+        const c = campoM(); S._mCampo = c;
+        const primeiro = P.linhas.map(l => l[c]).find(Boolean) || (c === 'vinculo' ? 'Hydro' : '');
+        $('#mValorBox', md).innerHTML = c === 'vinculo'
+          ? `<select id="mValor"><option ${primeiro === 'Hydro' ? 'selected' : ''}>Hydro</option><option ${primeiro === 'Terceiro' ? 'selected' : ''}>Terceiro</option></select>`
+          : `<input id="mValor" list="${{ motorista: 'cfMot', gerencia: 'cfGer', origem: 'cfLoc', destino: 'cfLoc' }[c]}" value="${esc(primeiro)}" placeholder="valor">`;
+      };
+      caixaValor();
+      $('#mCampo', md).addEventListener('change', caixaValor);
+      $('#mAplicar', md).addEventListener('click', () => {
+        const c = campoM(), v = $('#mValor', md).value.trim(), so = $('#mOnde', md).value === 'vazias';
+        if (!v) return toast('Informe o valor a preencher.', 'erro');
+        let n = 0;
+        P.linhas.forEach(l => { if (!so || !l[c]) { l[c] = c === 'gerencia' ? v.toUpperCase() : v; l.duvidas = (l.duvidas || []).filter(x => x !== c); n++; } });
+        toast(`${n} linha(s) preenchida(s).`, 'ok'); pagina();
+      });
       $$('[data-cab]', md).forEach(el => el.addEventListener('change', () => {
         P[el.dataset.cab] = el.dataset.cab === 'data' ? (el.value ? fmtData(el.value) : null) : (el.value.trim() || null);
         if (el.dataset.cab === 'data') abas(); else pagina();
@@ -1064,6 +1168,13 @@
   }
 
   async function salvarFolhaNoPool(f, C) {
+    // número de cada folha física (um por página com linhas), reservado no banco
+    const semNumero = C.paginas.filter(p => (p.linhas || []).length && !p.numero_folha);
+    if (semNumero.length) {
+      const { data: nums, error } = await sb.rpc('proximos_numeros_folha', { qtd: semNumero.length });
+      if (error) { erro(error, 'Número da folha'); return false; }
+      semNumero.forEach((p, i) => { p.numero_folha = Number(nums[i]); });
+    }
     const linhas = [], problemas = [];
     C.paginas.forEach((p, pi) => {
       const data = lerData(p.data);
@@ -1084,7 +1195,8 @@
           vinculo: ['Hydro', 'Terceiro'].includes(l.vinculo) ? l.vinculo : null,
           solicitante: l.nome_cliente || null, motorista_id: mot.id, veiculo_id: vei,
           observacao: obs.join(' · ') || null,
-          folha_id: f.id, folha_pagina: p.pagina || pi + 1, folha_linha: l.linha || null
+          folha_id: f.id, folha_pagina: p.pagina || pi + 1, folha_linha: l.linha || null,
+          folha_numero: p.numero_folha || null, origem_registro: 'folha'
         });
       });
     });
@@ -1428,7 +1540,7 @@
     entrarNoApp(data.session);
   });
   $('#sair').addEventListener('click', async () => { if (S.canal) sb.removeChannel(S.canal); await sb.auth.signOut(); location.hash = ''; location.reload(); });
-  $$('#nav a').forEach(a => a.addEventListener('click', () => ir(a.dataset.view)));
+  $$('#nav a[data-view]').forEach(a => a.addEventListener('click', () => ir(a.dataset.view)));
   window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (S.user && v !== S.view && VIEWS[v]) ir(v); });
 
   if (SEM_LOGIN) entrarNoApp({ user: { id: 'publico', email: '' } });

@@ -285,3 +285,16 @@ grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
 alter default privileges in schema public grant all on tables to service_role;
 alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated;
+
+-- ---------- Nº da folha + origem do registro (painel / folha / app do motorista) ----------
+create sequence if not exists public.folha_numero_seq start 1;
+alter table public.demandas add column if not exists folha_numero int;
+alter table public.demandas add column if not exists origem_registro text default 'painel';
+create index if not exists demandas_folha_numero_idx on public.demandas (folha_numero);
+create or replace function public.proximos_numeros_folha(qtd int default 1)
+returns setof bigint language sql security definer set search_path = public as $$
+  select nextval('public.folha_numero_seq') from generate_series(1, greatest(1, least(qtd, 100)));
+$$;
+revoke execute on function public.proximos_numeros_folha(int) from public;
+grant execute on function public.proximos_numeros_folha(int) to anon, authenticated;
+grant usage, select on sequence public.folha_numero_seq to service_role;
