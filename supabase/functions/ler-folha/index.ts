@@ -22,7 +22,8 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 const MAX_PAGINAS = 30;
-const TEMPO_MAX_MS = 95_000; // depois disso, continua numa nova execução
+const TEMPO_MAX_MS = 95_000;  // depois disso, continua numa nova execução
+const LIMITE_EXEC_MS = 135_000; // o plano gratuito encerra a função perto de 150 s
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY");
@@ -122,13 +123,18 @@ Locais mais usados: ${ctx.locais.join("; ")}`;
 }
 
 // ---------- Google Gemini (gratuito) ----------
-async function lerGemini(b64: string, mime: string, texto: string) {
+async function lerGemini(b64: string, mime: string, texto: string, t0: number, nota: (m: string) => Promise<void>) {
   const modelos = [...new Set([Deno.env.get("GEMINI_MODEL"), "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"].filter(Boolean))] as string[];
   let ultimo = "";
   for (const modelo of modelos) {
     let comEsquema = true;
     for (let t = 1; t <= 4; t++) {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      const resta = LIMITE_EXEC_MS - (Date.now() - t0);
+      if (resta < 15_000) throw new Error("TEMPO: " + (ultimo || "a leitura demorou demais"));
+      let r: Response;
+      try {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        signal: AbortSignal.timeout(Math.min(90_000, resta - 10_000)),
         method: "POST",
         headers: { "x-goog-api-key": GEMINI!, "content-type": "application/json" },
         body: JSON.stringify({
@@ -136,7 +142,12 @@ async function lerGemini(b64: string, mime: string, texto: string) {
           generationConfig: { temperature: 0, responseMimeType: "application/json", ...(comEsquema ? { responseSchema: ESQUEMA_GEMINI } : {}) },
         }),
       });
+      } catch (e) {
+        ultimo = `Gemini (${modelo}) não respondeu a tempo: ${String((e as Error)?.message || e).slice(0, 120)}`;
+        console.log(ultimo); await nota(ultimo); continue;
+      }
       const corpo = await r.text();
+      if (!r.ok) console.log(`Gemini ${modelo} ${r.status}: ${corpo.slice(0, 400)}`);
       if (r.ok) {
         try {
           const j = JSON.parse(corpo);
@@ -146,13 +157,17 @@ async function lerGemini(b64: string, mime: string, texto: string) {
         } catch (_) { ultimo = "Resposta do Gemini em formato inesperado."; await espera(1000); continue; }
       }
       ultimo = `Gemini ${r.status} (${modelo}): ${corpo.slice(0, 250)}`;
+      await nota(`Tentativa ${t} com ${modelo}: erro ${r.status}`);
+      if (r.status === 400 && /API key|API_KEY_INVALID|api key not valid/i.test(corpo)) throw new Error("A chave GEMINI_API_KEY não é válida. Confira se copiou a chave certa do Google AI Studio (normalmente começa com AIza).");
       if (r.status === 404) break;                                   // modelo indisponível → próximo
       if (r.status === 400 && comEsquema) { comEsquema = false; continue; } // tenta sem esquema
       if (r.status === 401 || r.status === 403) throw new Error("Chave GEMINI_API_KEY inválida ou sem permissão.");
       if (r.status === 429 || r.status >= 500) {
         const seg = Number(corpo.match(/"retryDelay":\s*"(\d+)/)?.[1] || 0);
         if (r.status === 429 && /per day|PerDay|RPD/i.test(corpo)) break; // cota do dia acabou → próximo modelo
-        await espera(Math.min(60, Math.max(seg, 5 * t)) * 1000);
+        const ms = Math.min(45, Math.max(seg, 5 * t)) * 1000;
+        if (Date.now() - t0 + ms > LIMITE_EXEC_MS - 20_000) throw new Error("TEMPO: limite de uso do Gemini por minuto");
+        await espera(ms);
         continue;
       }
       break;
@@ -190,7 +205,16 @@ async function lerClaude(b64: string, mime: string, texto: string) {
   throw new Error(ultimo);
 }
 
-const lerPagina = (b64: string, mime: string, texto: string) => GEMINI ? lerGemini(b64, mime, texto) : lerClaude(b64, mime, texto);
+const lerPagina = (b64: string, mime: string, texto: string, t0: number, nota: (m: string) => Promise<void>) =>
+  GEMINI ? lerGemini(b64, mime, texto, t0, nota) : lerClaude(b64, mime, texto);
+
+async function continuar(folhaId: string, i: number) {
+  await fetch(`${URL_SB}/functions/v1/ler-folha`, {
+    method: "POST",
+    headers: { "content-type": "application/json", apikey: ANON, authorization: `Bearer ${ANON}` },
+    body: JSON.stringify({ folha_id: folhaId, inicio: i, continua: true }),
+  });
+}
 
 // ---------- processamento ----------
 async function processar(folhaId: string, inicio: number, t0: number) {
@@ -214,15 +238,7 @@ async function processar(folhaId: string, inicio: number, t0: number) {
     const texto = instrucoes(await contexto());
 
     for (let i = inicio; i < total; i++) {
-      if (i > inicio && Date.now() - t0 > TEMPO_MAX_MS) {
-        // tempo da execução acabando: continua numa nova chamada
-        await fetch(`${URL_SB}/functions/v1/ler-folha`, {
-          method: "POST",
-          headers: { "content-type": "application/json", apikey: ANON, authorization: `Bearer ${ANON}` },
-          body: JSON.stringify({ folha_id: folhaId, inicio: i }),
-        });
-        return;
-      }
+      if (i > inicio && Date.now() - t0 > TEMPO_MAX_MS) { await continuar(folhaId, i); return; } // continua numa nova execução
       let b64: string;
       if (doc) {
         const um = await PDFDocument.create();
@@ -230,9 +246,23 @@ async function processar(folhaId: string, inicio: number, t0: number) {
         um.addPage(p);
         b64 = encodeBase64(await um.save());
       } else b64 = encodeBase64(bytes);
-      const r = await lerPagina(b64, mime, texto);
+      const nota = async (m: string) => { await sb.from("folhas").update({ erro: `Página ${i + 1}: ${m}` }).eq("id", folhaId); };
+      let r;
+      try { r = await lerPagina(b64, mime, texto, t0, nota); }
+      catch (e) {
+        const msg = String((e as Error)?.message || e);
+        // estourou o tempo esperando o Gemini: tenta a mesma página numa nova execução (até 3 vezes)
+        const tentativas = (folha.conteudo?.tentativas?.[i] || 0) + 1;
+        if (msg.startsWith("TEMPO") && tentativas <= 3) {
+          await sb.from("folhas").update({ erro: `Página ${i + 1}: aguardando o Gemini (tentativa ${tentativas}/3)…`, conteudo: { paginas, tentativas: { [i]: tentativas } } }).eq("id", folhaId);
+          await espera(3_000);
+          await continuar(folhaId, i);
+          return;
+        }
+        throw new Error(`Página ${i + 1}: ${msg.replace(/^TEMPO: /, "")}`);
+      }
       paginas.push({ pagina: i + 1, data: r.data ?? null, numero_carro: r.numero_carro ?? null, linhas: Array.isArray(r.linhas) ? r.linhas : [] });
-      await sb.from("folhas").update({ conteudo: { paginas } }).eq("id", folhaId); // progresso
+      await sb.from("folhas").update({ conteudo: { paginas }, erro: null }).eq("id", folhaId); // progresso
     }
     await sb.from("folhas").update({ status: "Em revisão", erro: null, conteudo: { paginas } }).eq("id", folhaId);
   } catch (e) {
@@ -246,15 +276,17 @@ Deno.serve(async (req) => {
   if (!GEMINI && !ANTHROPIC) {
     return json({ erro: "Falta configurar a chave GEMINI_API_KEY no Supabase (Edge Functions → Secrets)." }, 500);
   }
-  let corpo: { folha_id?: string; inicio?: number } = {};
+  let corpo: { folha_id?: string; inicio?: number; continua?: boolean } = {};
   try { corpo = await req.json(); } catch { /* corpo inválido */ }
   const folhaId = corpo.folha_id || "";
   const inicio = Math.max(0, Number(corpo.inicio) || 0);
   if (!folhaId) return json({ erro: "Informe folha_id." }, 400);
-  const { data: folha } = await sb.from("folhas").select("id,status").eq("id", folhaId).single();
+  const { data: folha, error: eF } = await sb.from("folhas").select("id,status,updated_at").eq("id", folhaId).single();
+  if (eF) console.log("erro ao buscar folha:", eF.message);
   if (!folha) return json({ erro: "Folha não encontrada." }, 404);
-  if (inicio === 0) {
-    if (folha.status === "Lendo") return json({ ok: true, status: "Lendo" }, 202);
+  if (!corpo.continua) {
+    const parada = Date.now() - new Date(folha.updated_at).getTime() > 3 * 60_000;
+    if (folha.status === "Lendo" && !parada) return json({ ok: true, status: "Lendo" }, 202);
     await sb.from("folhas").update({ status: "Lendo", erro: null, conteudo: null }).eq("id", folhaId);
   } else if (folha.status !== "Lendo") {
     return json({ ok: false, status: folha.status }, 409);

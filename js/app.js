@@ -895,7 +895,7 @@
           <td>${f.demandas_salvas || 0}</td>
           <td><div class="mini-acoes">
             ${['Em revisão', 'Concluída'].includes(f.status) ? `<button class="btn ${f.status === 'Concluída' ? 'claro' : 'verde'} mini" data-revisar="${f.id}">${f.status === 'Concluída' ? '✎ Corrigir' : '✔ Conferir'}</button>` : ''}
-            ${ed && f.status !== 'Lendo' ? `<button class="btn claro mini" data-reler="${f.id}" title="Ler o arquivo de novo">↻ Ler</button>` : ''}
+            ${ed && (f.status !== 'Lendo' || Date.now() - new Date(f.updated_at).getTime() > 3 * 60e3) ? `<button class="btn claro mini" data-reler="${f.id}" title="Ler o arquivo de novo">↻ Ler</button>` : ''}
             ${ed ? `<button class="btn claro mini" data-excfolha="${f.id}" title="Excluir folha">🗑</button>` : ''}
           </div></td></tr>`;
       }).join('') || '<tr><td colspan="8" class="vazio">Nenhuma folha enviada ainda.</td></tr>'}
