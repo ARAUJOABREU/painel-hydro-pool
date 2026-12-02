@@ -278,3 +278,10 @@ create index if not exists demandas_id_origem_idx on public.demandas (id_origem)
 alter table public.demandas add column if not exists atendimento text not null default 'Em tratamento'
   check (atendimento in ('Em tratamento','Atendido','Cancelado'));
 alter table public.demandas add column if not exists avaliacao smallint check (avaliacao between 1 and 5);
+
+-- ---------- Permissões da função de leitura (service_role) ----------
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated;
