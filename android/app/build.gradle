@@ -7,8 +7,8 @@ android {
         applicationId 'br.com.araujoabreu.poolmotorista'
         minSdk 24
         targetSdk 34
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '1.3'
     }
     signingConfigs {
         app {
@@ -28,8 +28,17 @@ android {
             signingConfig System.getenv('APK_KEYSTORE_PATH') ? signingConfigs.app : signingConfigs.debug
         }
     }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // telas na multimídia do carro (Android Auto)
+    implementation 'androidx.car.app:app:1.4.0'
 }

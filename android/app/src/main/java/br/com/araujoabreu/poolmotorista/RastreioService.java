@@ -1,12 +1,15 @@
 package br.com.araujoabreu.poolmotorista;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
@@ -14,39 +17,55 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Envia a localização do carro ao servidor do POOL o tempo todo, mesmo com a tela apagada
  * (serviço em primeiro plano, com aviso fixo na barra do celular). O servidor mostra o carro
  * no mapa do painel e registra a entrada e a saída em cada cerca.
+ *
+ * Celular comum (do motorista): envia a cada ~10–15 s enquanto estiver ligado, como sempre foi.
+ * "Celular do carro" (fica escondido no carro, no cabo USB):
+ *   - cabo com energia (pós-chave ligado)  → modo RODANDO: GPS contínuo, envio a cada ~15 s;
+ *   - cabo sem energia (carro desligado)   → modo ESTACIONADO: uma posição a cada 8 min,
+ *     ou a cada 30 min quando a bateria do celular está em 50% ou menos.
+ *   - liga sozinho quando o celular reinicia ou quando o app é atualizado.
  */
 public class RastreioService extends Service implements LocationListener {
     static final String CANAL = "rastreio";
     static final String PREF = "rastreio";
+    static final String ACAO_TIQUE = "br.com.araujoabreu.poolmotorista.TIQUE";
+    static final String ACAO_AJUSTE = "br.com.araujoabreu.poolmotorista.AJUSTE";
+    static final String ACAO_ENVIAR = "br.com.araujoabreu.poolmotorista.ENVIAR";
+    static final long ENVIO_MS = 15000;
+    static final long PARADO_MS = 8 * 60000L;           // 8 min: o painel continua mostrando o carro azul (cinza só depois de 10 min)
+    static final long PARADO_ECONOMIA_MS = 30 * 60000L; // bateria do celular em 50% ou menos
+    static final int BATERIA_ECONOMIA = 50;
+
     private LocationManager lm;
     private HandlerThread fio;
     private Handler h;
     private PowerManager.WakeLock trava;
+    private BroadcastReceiver energia;
     private final List<JSONObject> fila = new ArrayList<>();
-    private String url, chave, veiculo, motorista, carro;
+    private String veiculo, motorista, carro;
     private long ultimoTs = 0; private double ultLat, ultLng;
+    private boolean gpsLigado = false, rodando = true;
+    private Boolean naTomada = null; // estado do cabo vindo do aviso de energia (mais rápido que ler a bateria)
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -56,39 +75,150 @@ public class RastreioService extends Service implements LocationListener {
         if (intent != null && intent.hasExtra("cfg")) p.edit().putString("cfg", intent.getStringExtra("cfg")).putBoolean("ligado", true).apply();
         try {
             JSONObject c = new JSONObject(p.getString("cfg", "{}"));
-            url = c.optString("url"); chave = c.optString("chave"); veiculo = c.optString("veiculo_id");
+            veiculo = c.optString("veiculo_id");
             motorista = c.optString("motorista_id", null); carro = c.optString("carro", "carro");
-        } catch (Exception e) { stopSelf(); return START_NOT_STICKY; }
-        if (url.isEmpty() || veiculo.isEmpty()) { stopSelf(); return START_NOT_STICKY; }
-        iniciarPrimeiroPlano();
-        if (lm == null) {
+            if (c.optString("url").isEmpty() || veiculo.isEmpty()) throw new IllegalStateException();
+        } catch (Exception e) { pararTudo(); return START_NOT_STICKY; }
+        if (!p.getBoolean("ligado", false)) { pararTudo(); return START_NOT_STICKY; }
+        iniciarPrimeiroPlano(false);
+        if (fio == null) {
             fio = new HandlerThread("rastreio"); fio.start(); h = new Handler(fio.getLooper());
             lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-            try {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000, 10, this, fio.getLooper());
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30000, 25, this, fio.getLooper());
-            } catch (SecurityException e) { stopSelf(); return START_NOT_STICKY; }
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            trava = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pool:rastreio"); trava.acquire();
-            h.postDelayed(this::enviarPeriodico, 15000);
+            trava = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pool:rastreio");
+            trava.setReferenceCounted(false);
+            energia = new BroadcastReceiver() {
+                @Override public void onReceive(Context ctx, Intent i) {
+                    naTomada = Intent.ACTION_POWER_CONNECTED.equals(i.getAction());
+                    if (h != null) h.post(RastreioService.this::aplicarModo);
+                }
+            };
+            IntentFilter f = new IntentFilter(); f.addAction(Intent.ACTION_POWER_CONNECTED); f.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(energia, f, null, h, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(energia, f, null, h);
+            Estado.autoPermissoes(this);
+            h.postDelayed(this::enviarPeriodico, ENVIO_MS);
         }
+        String acao = intent != null ? intent.getAction() : null;
+        if (ACAO_TIQUE.equals(acao)) h.post(this::tiqueParado);
+        else if (ACAO_ENVIAR.equals(acao)) h.post(this::enviarTudo);
+        else h.post(this::aplicarModo); // início, ajuste do "celular do carro" ou troca de motorista
         return START_STICKY;
     }
 
-    private void iniciarPrimeiroPlano() {
+    // ---------- modos ----------
+    private void aplicarModo() {
+        boolean modoCarro = Estado.celularDoCarro(this);
+        boolean tomada = naTomada != null ? naTomada : Estado.naTomada(this);
+        rodando = !modoCarro || tomada;
+        if (rodando) {
+            cancelarAlarme();
+            trava.acquire();
+            ligarGps();
+            Estado.marcarModo(this, modoCarro ? "rodando" : "normal");
+        } else {
+            desligarGps();
+            if (trava.isHeld()) trava.release();
+            Estado.marcarModo(this, "estacionado");
+            tiqueParado(); // pega uma posição agora e agenda a próxima
+        }
+        iniciarPrimeiroPlano(true); // atualiza o texto do aviso
+    }
+
+    private void ligarGps() {
+        if (gpsLigado || lm == null) return;
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000, 10, this, fio.getLooper());
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30000, 25, this, fio.getLooper());
+            gpsLigado = true;
+        } catch (SecurityException e) { pararTudo(); }
+    }
+
+    private void desligarGps() {
+        if (lm != null) lm.removeUpdates(this);
+        gpsLigado = false;
+    }
+
+    /** Carro desligado: acorda, pega uma posição, envia o que estiver na fila e agenda a próxima vez. */
+    private void tiqueParado() {
+        if (rodando) return;
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        final PowerManager.WakeLock curta = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pool:parado");
+        curta.setReferenceCounted(false);
+        curta.acquire(120000);
+        agendarProximo();
+        umaPosicao(l -> {
+            if (l != null) onLocationChanged(l);
+            enviarTudo();
+            if (curta.isHeld()) curta.release();
+        });
+    }
+
+    interface Recebe { void ok(Location l); }
+
+    /** Uma posição só (GPS por até 60 s; sem GPS, usa a da rede se for recente). */
+    private void umaPosicao(Recebe cb) {
+        final AtomicBoolean feito = new AtomicBoolean(false);
+        final CancellationSignal cs = new CancellationSignal();
+        final LocationListener unico = new LocationListener() {
+            @Override public void onLocationChanged(Location l) { if (feito.compareAndSet(false, true)) { lm.removeUpdates(this); cb.ok(l); } }
+            @Override public void onProviderEnabled(String p) { }
+            @Override public void onProviderDisabled(String p) { }
+            @Override public void onStatusChanged(String p, int s, Bundle b) { }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                lm.getCurrentLocation(LocationManager.GPS_PROVIDER, cs, h::post, l -> { if (l != null && feito.compareAndSet(false, true)) cb.ok(l); });
+            } else {
+                lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, unico, fio.getLooper());
+            }
+        } catch (Exception e) { /* sem permissão ou GPS desligado: cai no tempo limite */ }
+        h.postDelayed(() -> {
+            if (!feito.compareAndSet(false, true)) return;
+            cs.cancel();
+            try { lm.removeUpdates(unico); } catch (Exception ignored) { }
+            Location rede = null;
+            try { rede = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) { }
+            cb.ok(rede != null && System.currentTimeMillis() - rede.getTime() < 3 * 60000L ? rede : null);
+        }, 60000);
+    }
+
+    private PendingIntent intentTique() {
+        Intent i = new Intent(this, RastreioService.class).setAction(ACAO_TIQUE);
+        return PendingIntent.getService(this, 1, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private void agendarProximo() {
+        long ms = Estado.bateria(this) <= BATERIA_ECONOMIA ? PARADO_ECONOMIA_MS : PARADO_MS;
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, intentTique());
+    }
+
+    private void cancelarAlarme() {
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        am.cancel(intentTique());
+    }
+
+    /** soAtualizar = true: o serviço já está em primeiro plano, só troca o texto do aviso. */
+    private void iniciarPrimeiroPlano(boolean soAtualizar) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(CANAL, "Localização do carro", NotificationManager.IMPORTANCE_LOW));
         PendingIntent abrir = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        String texto = rodando ? "Enviando a posição do " + carro + " para a central"
+            : "Carro desligado · posição a cada " + (Estado.bateria(this) <= BATERIA_ECONOMIA ? "30" : "8") + " min";
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CANAL) : new Notification.Builder(this);
-        Notification n = b.setContentTitle("POOL · localização ligada").setContentText("Enviando a posição do " + carro + " para a central")
+        Notification n = b.setContentTitle("POOL · localização ligada").setContentText(texto)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentIntent(abrir).build();
+        if (soAtualizar) { nm.notify(7, n); return; }
         if (Build.VERSION.SDK_INT >= 29) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION); else startForeground(7, n);
     }
 
+    // ---------- posições ----------
     @Override
     public void onLocationChanged(Location l) {
         if (l.hasAccuracy() && l.getAccuracy() > 80) return;
         long ts = l.getTime() > 0 ? l.getTime() : System.currentTimeMillis();
+        if (ts <= ultimoTs) return; // posição repetida ou mais velha que a última enviada
         float[] d = new float[1];
         if (ultimoTs > 0) { Location.distanceBetween(ultLat, ultLng, l.getLatitude(), l.getLongitude(), d); if (ts - ultimoTs < 10000 && d[0] < 10) return; }
         ultimoTs = ts; ultLat = l.getLatitude(); ultLng = l.getLongitude();
@@ -101,36 +231,57 @@ public class RastreioService extends Service implements LocationListener {
             if (l.hasSpeed()) o.put("velocidade", Math.round(l.getSpeed() * 10) / 10.0);
             o.put("em", f.format(new Date(ts))); o.put("fonte", "apk");
             synchronized (fila) { fila.add(o); while (fila.size() > 5000) fila.remove(0); }
+            Estado.marcarPosicao(this, ts);
         } catch (Exception ignored) { }
     }
 
-    private void enviarPeriodico() { enviar(); if (h != null) h.postDelayed(this::enviarPeriodico, 15000); }
+    private void enviarPeriodico() {
+        if (rodando) enviarTudo();
+        if (h != null) h.postDelayed(this::enviarPeriodico, ENVIO_MS);
+    }
+
+    /** Posições + viagens lançadas pela multimídia + (celular do carro, no cabo) cadastros e atualização do app. */
+    private void enviarTudo() {
+        enviar();
+        Viagens.enviarFila(this);
+        if (Estado.celularDoCarro(this)) {
+            Viagens.atualizarCadastrosSeVelho(this);
+            if (rodando) Atualizador.verificarSeHora(this);
+        }
+    }
 
     private void enviar() {
         List<JSONObject> lote;
         synchronized (fila) { if (fila.isEmpty()) return; lote = new ArrayList<>(fila.subList(0, Math.min(200, fila.size()))); }
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url + "/rest/v1/posicoes").openConnection();
-            c.setRequestMethod("POST"); c.setDoOutput(true); c.setConnectTimeout(10000); c.setReadTimeout(15000);
-            c.setRequestProperty("apikey", chave); c.setRequestProperty("Authorization", "Bearer " + chave);
-            c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("Prefer", "return=minimal");
             JSONArray a = new JSONArray(); for (JSONObject o : lote) a.put(o);
-            try (OutputStream os = c.getOutputStream()) { os.write(a.toString().getBytes(StandardCharsets.UTF_8)); }
-            int st = c.getResponseCode(); c.disconnect();
-            if (st < 300) synchronized (fila) { fila.subList(0, Math.min(lote.size(), fila.size())).clear(); }
-        } catch (Exception ignored) { /* sem sinal: tenta de novo em 15 s */ }
+            Estado.supabase(this, "POST", "/rest/v1/posicoes", a.toString(), "return=minimal");
+            int resta;
+            synchronized (fila) { fila.subList(0, Math.min(lote.size(), fila.size())).clear(); resta = fila.size(); }
+            Estado.marcarEnvio(this, System.currentTimeMillis(), resta);
+        } catch (Exception e) { /* sem sinal: tenta de novo no próximo envio */
+            synchronized (fila) { Estado.marcarPendentes(this, fila.size()); }
+        }
     }
 
     @Override public void onProviderEnabled(String p) { }
     @Override public void onProviderDisabled(String p) { }
     @Override public void onStatusChanged(String p, int s, Bundle b) { }
 
+    private void pararTudo() {
+        cancelarAlarme();
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
-        if (lm != null) lm.removeUpdates(this);
-        if (h != null) { h.removeCallbacksAndMessages(null); final Handler hh = h; hh.post(this::enviar); }
+        cancelarAlarme();
+        if (energia != null) { try { unregisterReceiver(energia); } catch (Exception ignored) { } energia = null; }
+        desligarGps();
+        if (h != null) { h.removeCallbacksAndMessages(null); h.post(this::enviar); }
         if (fio != null) fio.quitSafely();
         if (trava != null && trava.isHeld()) trava.release();
+        Estado.marcarModo(this, "desligado");
         super.onDestroy();
     }
 }
