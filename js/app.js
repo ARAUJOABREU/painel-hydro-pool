@@ -1625,15 +1625,30 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612022300';
+  const VERSAO = '202612031330';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
 
   // satélite: MapTiler (se a chave foi cadastrada no painel) ou Esri (grátis, sem chave)
   function camadaSatelite(L, mapa) {
-    const esri = () => { L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa); };
+    // Esri não tem foto em zoom alto em toda região ("Map data not yet available"):
+    // quando falta o pedaço, usa a foto do zoom anterior ampliada, em vez do quadro cinza.
+    const Recuo = L.TileLayer.extend({
+      createTile(c, done) {
+        const box = document.createElement('div'); box.style.overflow = 'hidden';
+        const img = document.createElement('img'); img.alt = ''; img.style.position = 'absolute'; box.appendChild(img);
+        const tentar = n => {
+          const f = 2 ** n, u = this._url.replace('{z}', c.z - n).replace('{y}', Math.floor(c.y / f)).replace('{x}', Math.floor(c.x / f));
+          img.onload = () => { img.style.width = img.style.height = 256 * f + 'px'; img.style.left = -(c.x % f) * 256 + 'px'; img.style.top = -(c.y % f) * 256 + 'px'; done(null, box); };
+          img.onerror = () => { if (n < 5 && c.z - n > 1) tentar(n + 1); else done(null, box); };
+          img.src = u + '?blankTile=false';
+        };
+        tentar(0); return box;
+      }
+    });
+    const esri = () => { new Recuo('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri' }).addTo(mapa);
+      new Recuo('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, opacity: .7 }).addTo(mapa); };
     const chave = (S.config?.maptiler_key || '').trim();
     if (!chave) return esri();
     let erros = 0;
