@@ -922,7 +922,8 @@
   VIEWS.cadastros = () => {
     const adm = ehAdmin();
     const uso = (campo, id) => S.demandas.filter(d => d[campo] === id).length;
-    return `<div class="topo"><div><h1>Cadastros</h1><p class="sub">Tipos de demanda, veículos e usuários${adm ? '' : ' · somente administradores podem alterar'}</p></div></div>
+    return `<div class="topo"><div><h1>Cadastros</h1><p class="sub">Tipos de demanda, veículos, usuários e locais/cercas${adm ? '' : ' · somente administradores podem alterar'}</p></div></div>
+      <div class="sub-abas"><button type="button" class="seg-b on">📇 Cadastros gerais</button><a class="seg-b" href="#locais">🗺 Locais e cercas (mapa)</a></div>
       <div class="grid g2">
         <div class="painel"><h3>Tipos de demanda ${adm ? '<button class="btn verde mini" id="novoTipo">＋ Novo tipo</button>' : ''}</h3>
           <div class="tabela"><table><thead><tr><th>Tipo</th><th>Uso</th><th>Situação</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
@@ -1625,7 +1626,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612031400';
+  const VERSAO = '202612031345';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
@@ -1657,56 +1658,65 @@
   }
   const distM = (a, b, c, d) => { const R = 6371000, r = x => x * Math.PI / 180, dl = r(c - a), dg = r(d - b); const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
   // ---------- Histórico do carro: trajeto do dia pelo GPS, passagens nas cercas e conferência das viagens ----------
-  async function posicoesDoDia(vei, dia) {
+  async function posicoesDoDia(campo, id, dia) {
     const ini = dia + 'T00:00:00-03:00', fim = dia + 'T23:59:59.999-03:00', T = [];
     for (let de = 0; de < 20000; de += 1000) {
-      const { data, error } = await sb.from('posicoes').select('lat,lng,em,velocidade,precisao,motorista_id').eq('veiculo_id', vei).gte('em', ini).lte('em', fim).order('em').range(de, de + 999);
+      const { data, error } = await sb.from('posicoes').select('lat,lng,em,velocidade,precisao,motorista_id,veiculo_id').eq(campo, id).gte('em', ini).lte('em', fim).order('em').range(de, de + 999);
       if (error) throw error; T.push(...(data || [])); if (!data || data.length < 1000) break;
     }
     return T;
   }
   VIEWS.trajeto = () => {
-    const H = S.hist || (S.hist = { dia: hojeISO(), vei: '', de: '', ate: '' });
+    const H = S.hist || (S.hist = { dia: hojeISO(), vei: '', mot: '', modo: 'carro', de: '', ate: '' });
     const comPos = new Set([...(S.carros || []).map(c => c.veiculo_id), ...(S.passagens || []).map(p => p.veiculo_id)]);
+    const motPos = new Set([...(S.carros || []).map(c => c.motorista_id), ...(S.passagens || []).map(p => p.motorista_id)]);
     const veis = [...S.veiculos].sort((a, b) => (comPos.has(b.id) - comPos.has(a.id)) || String(a.codigo).localeCompare(String(b.codigo)));
+    const mots = S.motoristas.filter(m => m.ativo !== false || motPos.has(m.id)).sort((a, b) => (motPos.has(b.id) - motPos.has(a.id)) || String(a.nome).localeCompare(String(b.nome)));
     if (!H.vei) H.vei = veis.find(v => comPos.has(v.id))?.id || veis[0]?.id || '';
-    return `<div class="topo"><div><h1>Histórico do carro</h1><p class="sub">Caminho feito pelo carro no dia (GPS do celular), a hora em que entrou e saiu de cada cerca e se as viagens passaram pelas cercas</p></div></div>
-      <div class="filtros hist-f"><label>Carro<select id="hVei">${veis.map(v => `<option value="${v.id}" ${H.vei === v.id ? 'selected' : ''}>${esc(v.codigo)}${comPos.has(v.id) ? ' 📡' : ''}</option>`).join('')}</select></label>
+    if (!H.mot) H.mot = mots.find(m => motPos.has(m.id))?.id || mots[0]?.id || '';
+    const porMot = H.modo === 'motorista';
+    return `<div class="topo"><div><h1>Histórico ${porMot ? 'do motorista' : 'do carro'}</h1><p class="sub">Caminho feito ${porMot ? 'pelo motorista (em qualquer carro)' : 'pelo carro'} no dia (GPS do celular), a hora em que entrou e saiu de cada cerca e se as viagens passaram pelas cercas</p></div></div>
+      <div class="filtros hist-f"><div class="seg" role="group" aria-label="Ver por">${[['carro', '🚐 Por carro'], ['motorista', '👤 Por motorista']].map(([k, t]) => `<button type="button" class="seg-b ${H.modo === k ? 'on' : ''}" data-hmodo="${k}">${t}</button>`).join('')}</div>
+        ${porMot ? `<label>Motorista<select id="hMot">${mots.map(m => `<option value="${m.id}" ${H.mot === m.id ? 'selected' : ''}>${esc(primeiroNome(m.nome))}${motPos.has(m.id) ? ' 📡' : ''}</option>`).join('')}</select></label>`
+        : `<label>Carro<select id="hVei">${veis.map(v => `<option value="${v.id}" ${H.vei === v.id ? 'selected' : ''}>${esc(v.codigo)}${comPos.has(v.id) ? ' 📡' : ''}</option>`).join('')}</select></label>`}
         <label>Dia<input type="date" id="hDia" value="${H.dia}"></label>
         <label>Das<input type="time" id="hDe" value="${H.de}"></label><label>Até<input type="time" id="hAte" value="${H.ate}"></label>
         <button class="btn claro" id="hHoje">Hoje</button><button class="btn claro" id="hAtualizar">↻ Atualizar</button>
         <span class="sub" id="hResumo">Carregando…</span></div>
       <div class="hist-wrap"><div class="painel mapa-p"><div id="mapaTrajeto"></div></div>
         <div class="painel lado-p"><h3>Passagens pelas cercas</h3><div id="hPassagens" class="hist-lista"></div></div></div>
-      <h2 class="secao"><i style="background:var(--c-interno)"></i>Viagens do dia × cercas <small>a viagem passou na cerca da origem e do destino?</small></h2>
+      <h2 class="secao"><i style="background:var(--c-interno)"></i>Viagens do dia${porMot ? ' do motorista' : ''} × cercas <small>a viagem passou na cerca da origem e do destino?</small></h2>
       <div id="hViagens"></div>`;
   };
   VIEWS.trajeto.ligar = async () => {
     const H = S.hist;
     const mudou = () => { S._redesenharTrajeto = true; render(); };
-    $('#hVei').onchange = e => { H.vei = e.target.value; mudou(); };
+    $$('[data-hmodo]').forEach(b => b.onclick = () => { H.modo = b.dataset.hmodo; mudou(); });
+    const porMot = H.modo === 'motorista', campo = porMot ? 'motorista_id' : 'veiculo_id', alvo = porMot ? H.mot : H.vei;
+    if ($('#hVei')) $('#hVei').onchange = e => { H.vei = e.target.value; mudou(); };
+    if ($('#hMot')) $('#hMot').onchange = e => { H.mot = e.target.value; mudou(); };
     $('#hDia').onchange = e => { H.dia = e.target.value || hojeISO(); mudou(); };
     $('#hDe').onchange = e => { H.de = e.target.value; mudou(); };
     $('#hAte').onchange = e => { H.ate = e.target.value; mudou(); };
     $('#hHoje').onclick = () => { H.dia = hojeISO(); H.de = H.ate = ''; mudou(); };
     $('#hAtualizar').onclick = mudou;
     const noHorario = ts => { const m = minTs(ts); return (!H.de || m >= minDe(H.de)) && (!H.ate || m <= minDe(H.ate) + .99); };
-    const P = (S.passagens || []).filter(p => p.veiculo_id === H.vei && p.data === H.dia && noHorario(p.entrada)).sort((a, b) => a.entrada.localeCompare(b.entrada));
+    const P = (S.passagens || []).filter(p => p[campo] === alvo && p.data === H.dia && noHorario(p.entrada)).sort((a, b) => a.entrada.localeCompare(b.entrada));
     const dur = s2 => s2 == null ? '' : s2 < 60 ? `${s2} s` : `${Math.round(s2 / 60)} min`;
     // viagens do dia deste carro, conferidas com as cercas
-    const V = (S.demandas || []).filter(d => d.veiculo_id === H.vei && d.data === H.dia && (!d.hora_fim || noHorario(H.dia + 'T' + d.hora_fim + ':00-03:00'))).sort((a, b) => String(a.hora_fim || '').localeCompare(String(b.hora_fim || '')));
+    const V = (S.demandas || []).filter(d => d[campo] === alvo && d.data === H.dia && (!d.hora_fim || noHorario(H.dia + 'T' + d.hora_fim + ':00-03:00'))).sort((a, b) => String(a.hora_fim || '').localeCompare(String(b.hora_fim || '')));
     const marca = (x, l, rot) => x ? `<span class="venc ok">✔ ${rot} ${x.h}</span>` : l ? `<span class="venc vencido">✘ não passou na cerca</span>` : '<span class="sub">sem cerca cadastrada</span>';
     const conf = V.map(d => ({ d, c: conferencia(d) }));
     const naoPassou = conf.filter(({ c }) => c && !c.semGps && ((c.lo && !c.o) || (c.ld && !c.d))).length;
-    $('#hViagens').innerHTML = V.length ? `<div class="tabela"><table><thead><tr><th>Hora anotada</th><th>Fonte</th><th>Motorista</th><th>Origem</th><th>Na cerca da origem</th><th>Destino</th><th>Na cerca do destino</th></tr></thead><tbody>
-      ${conf.map(({ d, c }) => `<tr><td>${esc(d.hora_fim || '—')}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc(primeiroNome(nomeMot(d.motorista_id)) || '—')}</td>
+    $('#hViagens').innerHTML = V.length ? `<div class="tabela"><table><thead><tr><th>Hora anotada</th><th>Fonte</th><th>${porMot ? 'Carro' : 'Motorista'}</th><th>Origem</th><th>Na cerca da origem</th><th>Destino</th><th>Na cerca do destino</th></tr></thead><tbody>
+      ${conf.map(({ d, c }) => `<tr><td>${esc(d.hora_fim || '—')}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc((porMot ? codVei(d.veiculo_id) : primeiroNome(nomeMot(d.motorista_id))) || '—')}</td>
         <td>${esc(d.origem || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.o, c.lo, 'chegou')}${c?.o && Math.abs(c.o.dif) > 10 ? ` <small class="sub">(${c.o.dif > 0 ? '+' : ''}${c.o.dif} min do anotado)</small>` : ''}</td>
         <td>${esc(d.destino || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.d, c.ld, 'chegou')}</td></tr>`).join('')}</tbody></table></div>
       <p class="sub">${naoPassou ? `<b>${naoPassou}</b> viagem(ns) com origem ou destino que o GPS não viu o carro passar.` : 'Todas as viagens com cerca e GPS passaram pelas cercas.'} A conferência usa a hora anotada (até 60 min de diferença na origem e até 3 h para chegar no destino).</p>`
-      : '<div class="vazio">Nenhuma viagem lançada para este carro neste dia.</div>';
+      : `<div class="vazio">Nenhuma viagem lançada para este ${porMot ? 'motorista' : 'carro'} neste dia.</div>`;
     // lista das passagens
-    $('#hPassagens').innerHTML = P.length ? P.map((p, i) => `<button type="button" class="hp" data-hp="${i}"><b>${hhTs(p.entrada)}</b><span>${esc(p.local_nome || '')}</span><small>${p.saida ? 'saiu ' + hhTs(p.saida) + ' · ficou ' + dur(p.permanencia_s) : p.sem_dados ? 'sem sinal depois' : 'ainda dentro'}${p.motorista_id ? ' · ' + esc(primeiroNome(nomeMot(p.motorista_id))) : ''}</small></button>`).join('')
-      : '<div class="vazio">O carro não passou por nenhuma cerca neste dia/horário.</div>';
+    $('#hPassagens').innerHTML = P.length ? P.map((p, i) => `<button type="button" class="hp" data-hp="${i}"><b>${hhTs(p.entrada)}</b><span>${esc(p.local_nome || '')}</span><small>${p.saida ? 'saiu ' + hhTs(p.saida) + ' · ficou ' + dur(p.permanencia_s) : p.sem_dados ? 'sem sinal depois' : 'ainda dentro'}${porMot ? (p.veiculo_id ? ' · ' + esc(codVei(p.veiculo_id)) : '') : p.motorista_id ? ' · ' + esc(primeiroNome(nomeMot(p.motorista_id))) : ''}</small></button>`).join('')
+      : '<div class="vazio">Não passou por nenhuma cerca neste dia/horário.</div>';
     // mapa com o trajeto
     let L; try { L = await carregarLeaflet(); } catch (e) { $('#mapaTrajeto').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const el = $('#mapaTrajeto'); if (!el) return;
@@ -1719,14 +1729,15 @@
       f.bindTooltip(l.nome, { direction: 'center', className: 'rotulo-cerca', permanent: passou.has(l.id) }).addTo(cercas);
     });
     let T = [];
-    try { T = (await posicoesDoDia(H.vei, H.dia)).filter(t => noHorario(t.em)); } catch (e) { $('#hResumo').textContent = 'Erro ao buscar o GPS: ' + (e.message || e); }
+    try { T = (await posicoesDoDia(campo, alvo, H.dia)).filter(t => noHorario(t.em)); } catch (e) { $('#hResumo').textContent = 'Erro ao buscar o GPS: ' + (e.message || e); }
     if (!document.body.contains(el)) { mapa.remove(); return; }
     const linha = T.map(t => [t.lat, t.lng]);
     if (linha.length > 1) {
       // trechos separados quando o celular ficou mais de 5 min sem mandar posição
       let tr = [linha[0]];
       for (let i = 1; i < T.length; i++) {
-        if (new Date(T[i].em) - new Date(T[i - 1].em) > 5 * 60000) { L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa); L.polyline([linha[i - 1], linha[i]], { color: '#f59e0b', weight: 3, dashArray: '6 8', opacity: .9 }).bindTooltip(`Sem sinal de ${hhTs(T[i - 1].em)} a ${hhTs(T[i].em)}`, { sticky: true }).addTo(mapa); tr = []; }
+        if (T[i].veiculo_id !== T[i - 1].veiculo_id) { if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa); tr = []; }
+        else if (new Date(T[i].em) - new Date(T[i - 1].em) > 5 * 60000) { L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa); L.polyline([linha[i - 1], linha[i]], { color: '#f59e0b', weight: 3, dashArray: '6 8', opacity: .9 }).bindTooltip(`Sem sinal de ${hhTs(T[i - 1].em)} a ${hhTs(T[i].em)}`, { sticky: true }).addTo(mapa); tr = []; }
         tr.push(linha[i]);
       }
       if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa);
@@ -1736,19 +1747,21 @@
         L.circleMarker([t.lat, t.lng], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#2563eb', fillOpacity: 1 }).bindTooltip(`${hhTs(t.em)}${t.velocidade != null ? ' · ' + num(Math.round(t.velocidade * 3.6)) + ' km/h' : ''}`).addTo(mapa); });
       const ponto = (t, txt, cor) => L.marker([t.lat, t.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', html: `<div class="carro-vivo" style="background:${cor}"><span>${txt}</span><small>${hhTs(t.em)}</small></div>`, iconSize: null, iconAnchor: [12, 36] }) }).addTo(mapa);
       ponto(T[0], '▶ início', '#15803d'); ponto(T[T.length - 1], '■ fim', '#b91c1c');
+      if (porMot) for (let i = 1; i < T.length; i++) if (T[i].veiculo_id !== T[i - 1].veiculo_id) ponto(T[i], '🔁 ' + esc(codVei(T[i].veiculo_id) || 'outro carro'), '#7c3aed');
       mapa.fitBounds(L.latLngBounds(linha).pad(.15));
     } else {
       const pts = (S.locais || []).filter(l => l.ativo).map(l => [l.lat, l.lng]);
       if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.05)); else mapa.setView([-3.2505, -47.735], 14);
     }
     setTimeout(() => mapa.invalidateSize(), 150);
-    let km = 0; for (let i = 1; i < T.length; i++) { const d = distM(T[i - 1].lat, T[i - 1].lng, T[i].lat, T[i].lng); if (d < 3000) km += d; }
-    $('#hResumo').innerHTML = T.length ? `<b>${num(T.length)}</b> posições · ${hhTs(T[0].em)} às ${hhTs(T[T.length - 1].em)} · <b>${dec(km / 1000)} km</b> rodados · ${num(P.length)} passagem(ns) em cercas`
-      : 'Sem posições de GPS deste carro neste dia (o celular precisa estar com o app POOL aberto ou com o APK e o carro escolhido).';
+    let km = 0; for (let i = 1; i < T.length; i++) { if (T[i].veiculo_id !== T[i - 1].veiculo_id) continue; const d = distM(T[i - 1].lat, T[i - 1].lng, T[i].lat, T[i].lng); if (d < 3000) km += d; }
+    $('#hResumo').innerHTML = T.length ? `<b>${num(T.length)}</b> posições · ${hhTs(T[0].em)} às ${hhTs(T[T.length - 1].em)} · <b>${dec(km / 1000)} km</b> rodados · ${num(P.length)} passagem(ns) em cercas${porMot ? ' · carro(s): ' + esc([...new Set(T.map(t => codVei(t.veiculo_id)).filter(Boolean))].join(', ')) : ''}`
+      : (porMot ? 'Sem posições de GPS deste motorista neste dia' : 'Sem posições de GPS deste carro neste dia') + ' (o celular precisa estar com o app POOL aberto ou com o APK e o carro escolhido).';
     $$('[data-hp]').forEach(b => b.onclick = () => { const p = P[+b.dataset.hp], l = (S.locais || []).find(x => x.id === p.local_id); if (l) mapa.setView([l.lat, l.lng], 18); });
   };
 
   VIEWS.locais = () => `
+    <div class="sub-abas"><a class="seg-b" href="#cadastros">📇 Cadastros gerais</a><button type="button" class="seg-b on">🗺 Locais e cercas (mapa)</button></div>
     <div class="topo"><div><h1>Locais e cercas</h1><p class="sub">Áreas usadas pelo GPS do app (origem, chegada e passagens) e nomes usados no ditado · clique num local para editar</p></div>
       <div class="acoes">${podeEditar() ? `<button class="btn verde" id="novoLocal">＋ Novo local</button>
         <label class="btn claro" style="cursor:pointer">⬆ Importar KML/JSON<input type="file" id="impLocais" accept=".kml,.json" hidden></label>` : ''}
@@ -2534,7 +2547,7 @@
     const y = window.scrollY;
     const tabela = $('.tabela'); const ty = tabela?.scrollTop;
     const foco = document.activeElement?.dataset?.f; const pos = document.activeElement?.selectionStart;
-    $$('#nav a').forEach(a => a.classList.toggle('ativo', a.dataset.view === S.view));
+    $$('#nav a').forEach(a => a.classList.toggle('ativo', a.dataset.view === (S.view === 'locais' ? 'cadastros' : S.view)));
     const v = VIEWS[S.view];
     $('#main').innerHTML = `<button class="btn claro menu-btn" id="menuBtn" style="margin-bottom:12px">☰ Menu</button>` + v();
     $('#menuBtn').addEventListener('click', () => $('#side').classList.toggle('aberto'));
