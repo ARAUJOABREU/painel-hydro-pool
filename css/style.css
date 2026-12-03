@@ -430,3 +430,12 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .carro-vivo.parado{background:#757575}
 .leg-carro{margin-top:6px;font-size:11px;line-height:1.35}.leg-carro i{opacity:.75}
 .carros-info{margin:0 0 8px;font-size:13px;color:var(--txt2,#555)}
+
+/* histórico do carro */
+.hist-wrap{display:grid;grid-template-columns:1fr 320px;gap:14px;margin-bottom:14px}
+#mapaTrajeto{height:560px;border-radius:12px}
+.hist-lista{max-height:510px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.hp{display:grid;grid-template-columns:52px 1fr;gap:0 8px;text-align:left;background:var(--card,#fff);border:1px solid var(--borda,#e5e0da);border-radius:10px;padding:7px 10px;cursor:pointer;color:inherit;font:inherit}
+.hp:hover{border-color:#2563eb}.hp b{grid-row:span 2;font-size:15px}.hp small{color:var(--txt2,#666);font-size:11.5px}
+.hist-f input[type=date],.hist-f input[type=time]{padding:6px 8px}
+@media (max-width:900px){.hist-wrap{grid-template-columns:1fr}#mapaTrajeto{height:420px}}
