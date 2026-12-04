@@ -21,7 +21,7 @@ function configurar() {
 }
 
 // Aba "Demandas realizadas": reescreve tudo a cada hora com as demandas de status "Concluído"
-// (uma linha por passageiro, como no banco). Assim correções feitas no painel também chegam aqui.
+// lançadas pelo APP do motorista (não entra o histórico das folhas/planilha). Uma linha por passageiro. Assim correções feitas no painel também chegam aqui.
 // A coluna P (Espera) é fórmula da própria planilha: não é apagada.
 function atualizarDemandas() {
   const aba = SpreadsheetApp.getActive().getSheetByName(ABA_DEMANDAS);
@@ -29,7 +29,7 @@ function atualizarDemandas() {
   const linhas = [];
   for (let inicio = 0; ; inicio += 1000) {
     const url = SUPABASE_URL + '/rest/v1/demandas?select=' + encodeURIComponent(campos) +
-      '&status=eq.' + encodeURIComponent('Concluído') + '&order=data.desc,hora.desc.nullslast,id';
+      '&status=eq.' + encodeURIComponent('Concluído') + '&origem_registro=eq.app' + '&order=data.desc,hora.desc.nullslast,id';
     const resp = UrlFetchApp.fetch(url, {
       headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, Range: inicio + '-' + (inicio + 999) },
       muteHttpExceptions: true
@@ -42,7 +42,7 @@ function atualizarDemandas() {
       d.origem || '', d.destino || '', h(d.hora), h(d.hora_fim), h(d.hora_destino),
       d.hora_destino ? (d.hora_destino_estimada ? 'Sim' : 'Não') : '',
       d.solicitante || '', d.gerencia || d.area || '', d.vinculo || '',
-      d.origem_registro === 'app' ? 'App' : 'Folha/painel', d.folha_numero || ''
+      'App', d.folha_numero || ''
     ]));
     if (lote.length < 1000) break;
   }
