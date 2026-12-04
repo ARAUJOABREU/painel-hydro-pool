@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle salvo) {
         super.onCreate(salvo);
+        Estado.autoPermissoes(this); // celular "dono do aparelho": libera as permissões sozinho
         web = new WebView(this);
         setContentView(web);
         WebSettings s = web.getSettings();
@@ -54,7 +55,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.2");
+        s.setUserAgentString(s.getUserAgentString() + " POOLMotoristaApp/1.3");
         s.setGeolocationEnabled(true);
         web.setWebChromeClient(new WebChromeClient() {
             // GPS do app: libera a localização para a página do POOL (a permissão do Android é pedida uma vez)
