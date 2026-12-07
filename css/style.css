@@ -441,3 +441,38 @@ html[data-tema=escuro] .mr-n{color:#141113}
 @media (max-width:900px){.hist-wrap{grid-template-columns:1fr}#mapaTrajeto{height:420px}}
 .sub-abas{display:flex;gap:6px;margin:0 0 12px}.sub-abas .seg-b{text-decoration:none;display:inline-block}
 .sub-abas{border:1px solid #eee5dd;border-radius:10px;overflow:hidden;width:max-content;gap:0}.sub-abas .seg-b{font-size:13px;padding:8px 14px}.sub-abas .seg-b.on{background:var(--acento,#3d7f72);color:#fff}
+
+/* estrutura do contrato */
+.ec-grid{display:grid;grid-template-columns:minmax(300px,1fr) 2fr;gap:14px;margin-bottom:10px}
+.ec-tit{display:inline-block;background:#3b2a4a;color:#fff;border-radius:0 20px 20px 0;padding:6px 18px;margin:-4px 0 12px -18px;font-size:13px;letter-spacing:.04em;text-transform:uppercase}
+.ec-bloco h4{color:#2e7d5b;text-transform:uppercase;font-size:13px;margin:6px 0 4px}.ec-bloco.ext h4{color:#c0392b}
+.ec-bloco p{margin:0 0 12px;line-height:1.5;font-size:13.5px}
+.ec-contrato{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;border-top:1px solid var(--borda,#eee5dd);padding-top:12px}
+.ec-contrato b{font-size:40px;color:#c0392b;display:block;line-height:1}.ec-contrato small{display:block;font-size:11px;text-transform:uppercase;color:var(--suave,#777)}
+.ec-contrato strong{color:#c0392b;font-size:16px}
+.ec-dir{display:flex;flex-direction:column;gap:14px}
+.ec-frota{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.ec-frota>div{text-align:center;border:1px solid var(--borda,#eee5dd);border-radius:12px;padding:12px 6px;display:flex;flex-direction:column;gap:4px;align-items:center}
+.ec-frota b{font-size:34px;line-height:1;color:#3b2a4a}.ec-frota span{font-size:11.5px;text-transform:uppercase;color:var(--suave,#666)}
+.ec-ok,.ec-dif{font-size:11px;border-radius:10px;padding:2px 8px}.ec-ok{background:#e3f4ea;color:#1b6b3e}.ec-dif{background:#fff1d6;color:#8a5a00}
+.ec-lin2{display:grid;grid-template-columns:1fr 1.2fr;gap:14px}
+.ec-equipe{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+.ec-equipe ul{list-style:none;margin:0;padding:0}.ec-equipe li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed var(--borda,#eee5dd);font-size:13px}
+.ec-equipe li b{color:#c0392b}
+.ec-total{text-align:center}.ec-total b{font-size:40px;color:#3b2a4a;display:block;line-height:1}.ec-total small{font-size:11px;text-transform:uppercase}
+.ec-pessoas{display:grid;grid-template-columns:repeat(4,14px);gap:6px;justify-content:center;margin-top:8px}
+.ec-pessoa{width:14px;height:16px;display:block;background:radial-gradient(circle at 50% 28%,#6b8fb3 4px,transparent 4.5px),radial-gradient(ellipse at 50% 100%,#6b8fb3 7px,transparent 7.5px)}
+.ec-org ul{list-style:none;margin:0;padding:0;display:flex;justify-content:center;gap:10px;position:relative}
+.ec-org li{display:flex;flex-direction:column;align-items:center;position:relative;padding-top:12px}
+.ec-org li>ul{padding-top:12px}
+.ec-org li::before{content:'';position:absolute;top:0;left:50%;height:12px;border-left:2px solid #c9bfd3}
+.ec-org>ul>li::before{display:none}
+.ec-org li>ul::before{content:'';position:absolute;top:0;left:50%;height:12px;border-left:2px solid #c9bfd3}
+.ec-org ul ul>li::after{content:'';position:absolute;top:0;left:0;right:0;border-top:2px solid #c9bfd3}
+.ec-org ul ul>li:first-child::after{left:50%}.ec-org ul ul>li:last-child::after{right:50%}.ec-org ul ul>li:only-child::after{display:none}
+.ec-no{border-radius:6px;padding:6px 10px;font-size:11.5px;font-weight:600;text-align:center;max-width:130px;color:#fff;background:#3b2a4a}
+.ec-no.n1{background:#5b86b0}.ec-no.n2{background:#c0392b}
+@media (max-width:1100px){.ec-grid,.ec-lin2{grid-template-columns:1fr}.ec-frota{grid-template-columns:repeat(2,1fr)}}
+.painel h3.ec-tit{display:inline-block;width:auto;color:#fff;background:#3b2a4a;border-radius:0 20px 20px 0;padding:7px 20px;margin:-4px 0 12px -18px;font-size:12.5px;letter-spacing:.05em;text-transform:uppercase}
+.painel h3.ec-tit::before,.painel h3.ec-tit::after{display:none}
+.ec-pessoa{background:radial-gradient(circle at 50% 22%,#6b8fb3 3.5px,transparent 4px),radial-gradient(ellipse 7px 6px at 50% 100%,#6b8fb3 98%,transparent 100%)}

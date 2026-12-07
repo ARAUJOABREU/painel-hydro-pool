@@ -1038,6 +1038,99 @@
     ['Transparência', 'Comunicação clara e evidências das ações.', 'Manter informações e registros que permitam acompanhamento da operação.'],
     ['Melhoria contínua', 'Busca constante pela melhoria da operação e experiência.', 'Identificar oportunidades e implementar melhorias.'],
   ];
+  // ---------- Estrutura do contrato (Araújo Abreu × Hydro MPSA) — textos e números editáveis, guardados em configuracoes ----------
+  const ESTRUTURA_PADRAO = {
+    titulo: 'Central de Transportes MPSA – Transporte Interno (POOL) e Externo de Colaboradores',
+    interno: 'Atendimento aos deslocamentos internos na MPSA: transporte de colaboradores entre áreas, transporte de materiais, veículos para manutenção e lavagem, e demandas operacionais do dia a dia.',
+    externo: 'Transporte de funcionários em viagens a serviço entre municípios e unidades (ex.: Paragominas × Belém × Barcarena), deslocamentos para TFD e atendimentos externos programados.',
+    vigencia_anos: 5, inicio: '', medicao: 'Unidade de Posto de Trabalho',
+    frota_pool: 5, frota_externa: 2,
+    equipe: [
+      { funcao: 'Preposto', qtd: 1, chefe: '' },
+      { funcao: 'Analista de Planejamento', qtd: 1, chefe: 'Preposto' },
+      { funcao: 'TST', qtd: 1, chefe: 'Preposto' },
+      { funcao: 'Motoristas – Pool', qtd: 5, chefe: 'Analista de Planejamento' },
+      { funcao: 'Motoristas – Externo', qtd: 2, chefe: 'Analista de Planejamento' },
+      { funcao: 'Frentistas – Posto Etanol', qtd: 2, chefe: 'Preposto' }
+    ]
+  };
+  function estrutura() {
+    let e = S.config?.estrutura_contrato;
+    if (typeof e === 'string') try { e = JSON.parse(e); } catch { e = null; }
+    return { ...ESTRUTURA_PADRAO, ...(e || {}) };
+  }
+  VIEWS.estrutura = () => {
+    const E = estrutura(), eq = E.equipe || [];
+    const total = eq.reduce((a, x) => a + (+x.qtd || 0), 0);
+    const qtdDe = re => eq.filter(x => re.test(x.funcao)).reduce((a, x) => a + (+x.qtd || 0), 0);
+    const motPool = qtdDe(/motorist.*pool/i), motExt = qtdDe(/motorist.*(extern|viag|t[aá]xi)/i), frent = qtdDe(/frentist/i);
+    // o que está no cadastro hoje, para comparar com o contratado
+    const vAtivos = S.veiculos.filter(v => v.ativo !== false), mAtivos = S.motoristas.filter(m => m.ativo !== false && !/analista|preposto|t[eé]cnico|tst/i.test(m.funcao || ''));
+    const vPool = vAtivos.filter(v => /pool/i.test(v.categoria || '')).length, vExt = vAtivos.filter(v => /t[aá]xi|extern/i.test(v.categoria || '')).length;
+    const conf = (cad, contr) => cad === contr ? `<span class="ec-ok">✔ ${cad} no cadastro</span>` : `<span class="ec-dif">⚠ ${cad} no cadastro</span>`;
+    let fim = '', resta = '';
+    if (E.inicio) {
+      const i = new Date(E.inicio + 'T12:00:00'), f = new Date(i); f.setFullYear(f.getFullYear() + (+E.vigencia_anos || 0));
+      fim = f.toLocaleDateString('pt-BR'); const meses = Math.round((f - new Date()) / (30.44 * 864e5));
+      resta = meses > 0 ? `faltam ${meses >= 12 ? Math.floor(meses / 12) + ' ano(s) e ' + (meses % 12) + ' mês(es)' : meses + ' mês(es)'}` : 'vigência encerrada';
+    }
+    // organograma a partir de "reporta a"
+    const filhos = nome => eq.filter(x => (x.chefe || '') === nome);
+    const no = (x, nivel) => `<li><div class="ec-no n${Math.min(nivel, 2)}">${esc(x.funcao)}${(+x.qtd || 0) > 1 ? ` <b>(${x.qtd})</b>` : ''}</div>${filhos(x.funcao).length ? `<ul>${filhos(x.funcao).map(f => no(f, nivel + 1)).join('')}</ul>` : ''}</li>`;
+    const raizes = eq.filter(x => !x.chefe || !eq.some(y => y.funcao === x.chefe));
+    const icones = n => Array.from({ length: Math.min(n, 12) }, () => '<i class="ec-pessoa"></i>').join('');
+    return `<div class="topo"><div><h1>Estrutura do contrato</h1><p class="sub">Araújo Abreu · ${esc(E.titulo)}</p></div>
+        <div class="acoes"><button class="btn claro" id="editarEstrutura">✎ Editar</button></div></div>
+      <div class="ec-grid">
+        <div class="painel ec-escopo"><h3 class="ec-tit">Escopo da atuação</h3>
+          <div class="ec-bloco"><h4>Transporte interno – POOL</h4><p>${esc(E.interno)}</p></div>
+          <div class="ec-bloco ext"><h4>Transporte externo – Viagens</h4><p>${esc(E.externo)}</p></div>
+          <div class="ec-contrato"><div><b>${esc(E.vigencia_anos)}</b><small>anos de vigência${fim ? `<br>até ${fim} · ${resta}` : ''}</small></div><div><small>Medição por</small><strong>${esc(E.medicao)}</strong></div></div>
+        </div>
+        <div class="ec-dir">
+          <div class="painel"><h3 class="ec-tit">Frota em operação</h3>
+            <div class="ec-frota">
+              <div><b>${esc(E.frota_pool)}</b><span>Veículos 4x2<br>POOL (MPSA)</span>${conf(vPool, +E.frota_pool)}</div>
+              <div><b>${esc(E.frota_externa)}</b><span>Veículos<br>viagens externas</span>${conf(vExt, +E.frota_externa)}</div>
+              <div><b>${motPool + motExt}</b><span>Motoristas<br>${motPool} POOL + ${motExt} externo</span>${conf(mAtivos.length, motPool + motExt)}</div>
+              <div><b>${frent}</b><span>Frentistas<br>posto etanol</span></div>
+            </div></div>
+          <div class="ec-lin2">
+            <div class="painel"><h3 class="ec-tit">Equipe direta</h3>
+              <div class="ec-equipe"><ul>${eq.map(x => `<li><span>${esc(x.funcao)}</span><b>${esc(x.qtd)}</b></li>`).join('')}</ul>
+                <div class="ec-total"><b>${total}</b><small>profissionais</small><div class="ec-pessoas">${icones(total)}</div></div></div></div>
+            <div class="painel"><h3 class="ec-tit">Estrutura</h3><div class="ec-org"><ul>${raizes.map(r => no(r, 0)).join('')}</ul></div></div>
+          </div>
+        </div>
+      </div>
+      <p class="sub">"no cadastro" compara o contrato com os veículos e motoristas ativos em Cadastros/Equipe (veículos pela categoria POOL ou Táxi).</p>`;
+  };
+  VIEWS.estrutura.ligar = () => {
+    $('#editarEstrutura').onclick = () => {
+      const E = estrutura();
+      modal('Editar estrutura do contrato', `<div class="form">
+        <label class="full">Título<input name="titulo" value="${esc(E.titulo)}"></label>
+        <label class="full">Escopo – Transporte interno (POOL)<textarea name="interno" rows="3">${esc(E.interno)}</textarea></label>
+        <label class="full">Escopo – Transporte externo (Viagens)<textarea name="externo" rows="3">${esc(E.externo)}</textarea></label>
+        <label>Vigência (anos)<input name="vigencia_anos" type="number" min="0" value="${esc(E.vigencia_anos)}"></label>
+        <label>Início do contrato<input name="inicio" type="date" value="${esc(E.inicio || '')}"></label>
+        <label class="full">Medição por<input name="medicao" value="${esc(E.medicao)}"></label>
+        <label>Veículos POOL<input name="frota_pool" type="number" min="0" value="${esc(E.frota_pool)}"></label>
+        <label>Veículos viagens externas<input name="frota_externa" type="number" min="0" value="${esc(E.frota_externa)}"></label>
+        <label class="full">Equipe (uma função por linha: <b>Função ; quantidade ; reporta a</b>)<textarea name="equipe" rows="7">${esc((E.equipe || []).map(x => `${x.funcao} ; ${x.qtd} ; ${x.chefe || ''}`).join('\n'))}</textarea></label></div>`, {
+        salvar: async m => {
+          const g = n => $(`[name=${n}]`, m).value.trim();
+          const equipe = g('equipe').split('\n').map(l => l.split(';').map(x => x.trim())).filter(c => c[0]).map(c => ({ funcao: c[0], qtd: +c[1] || 0, chefe: c[2] || '' }));
+          const novo = { titulo: g('titulo'), interno: g('interno'), externo: g('externo'), vigencia_anos: +g('vigencia_anos') || 0, inicio: g('inicio'), medicao: g('medicao'), frota_pool: +g('frota_pool') || 0, frota_externa: +g('frota_externa') || 0, equipe };
+          const valor = JSON.stringify(novo);
+          const { error } = await sb.from('configuracoes').upsert({ chave: 'estrutura_contrato', valor, updated_at: new Date().toISOString() });
+          if (error) { erro(error, 'Salvar estrutura do contrato'); return false; }
+          S.config = { ...S.config, estrutura_contrato: valor }; toast('Estrutura do contrato salva.', 'ok'); render();
+        }
+      });
+    };
+  };
+
   VIEWS.contrato = () => {
     const frota = S.veiculos.filter(v => v.ativo && ['POOL', 'Táxi'].includes(v.categoria));
     const ativos = S.motoristas.filter(m => m.ativo);
@@ -1626,7 +1719,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612031345';
+  const VERSAO = '202612071230';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
