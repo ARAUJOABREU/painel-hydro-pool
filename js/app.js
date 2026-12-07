@@ -1078,8 +1078,12 @@
     const no = (x, nivel) => `<li><div class="ec-no n${Math.min(nivel, 2)}">${esc(x.funcao)}${(+x.qtd || 0) > 1 ? ` <b>(${x.qtd})</b>` : ''}</div>${filhos(x.funcao).length ? `<ul>${filhos(x.funcao).map(f => no(f, nivel + 1)).join('')}</ul>` : ''}</li>`;
     const raizes = eq.filter(x => !x.chefe || !eq.some(y => y.funcao === x.chefe));
     const icones = n => Array.from({ length: Math.min(n, 12) }, () => '<i class="ec-pessoa"></i>').join('');
-    return `<div class="topo"><div><h1>Estrutura do contrato</h1><p class="sub">Araújo Abreu · ${esc(E.titulo)}</p></div>
-        <div class="acoes"><button class="btn claro" id="editarEstrutura">✎ Editar</button></div></div>
+    const logo = S.config?.logo_empresa;
+    return `<div class="ec-pagina"><div class="ec-cab">
+        <div class="ec-logo" id="ecLogo" title="Clique para colocar ou trocar a imagem da Araújo Abreu">${logo ? `<img src="${esc(logo)}" alt="Araújo Abreu">` : '<span>🖼<br>Clique para colocar a<br>imagem da Araújo Abreu</span>'}</div>
+        <div class="ec-cab-t"><h1>Estrutura do contrato</h1><p>${esc(E.titulo)}</p></div>
+        <div class="acoes"><button class="btn claro" id="trocarLogo">🖼 ${logo ? 'Trocar imagem' : 'Colocar imagem'}</button>${logo ? '<button class="btn claro" id="tirarLogo">Remover</button>' : ''}<button class="btn claro" id="editarEstrutura">✎ Editar</button></div>
+        <input type="file" id="arqLogo" accept="image/*" hidden></div>
       <div class="ec-grid">
         <div class="painel ec-escopo"><h3 class="ec-tit">Escopo da atuação</h3>
           <div class="ec-bloco"><h4>Transporte interno – POOL</h4><p>${esc(E.interno)}</p></div>
@@ -1101,9 +1105,31 @@
           </div>
         </div>
       </div>
-      <p class="sub">"no cadastro" compara o contrato com os veículos e motoristas ativos em Cadastros/Equipe (veículos pela categoria POOL ou Táxi).</p>`;
+      <p class="sub">"no cadastro" compara o contrato com os veículos e motoristas ativos em Cadastros/Equipe (veículos pela categoria POOL ou Táxi).</p></div>`;
   };
   VIEWS.estrutura.ligar = () => {
+    // imagem/logo da Araújo Abreu: reduzida no navegador e guardada nas configurações (aparece para todos)
+    const salvarLogo = async valor => {
+      const { error } = await sb.from('configuracoes').upsert({ chave: 'logo_empresa', valor, updated_at: new Date().toISOString() });
+      if (error) { erro(error, 'Salvar imagem'); return; }
+      S.config = { ...S.config, logo_empresa: valor }; toast(valor ? 'Imagem salva.' : 'Imagem removida.', 'ok'); render();
+    };
+    const escolher = () => $('#arqLogo').click();
+    $('#ecLogo').onclick = escolher; $('#trocarLogo').onclick = escolher;
+    if ($('#tirarLogo')) $('#tirarLogo').onclick = () => confirm('Remover a imagem da Araújo Abreu?') && salvarLogo(null);
+    $('#arqLogo').onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        const esc2 = Math.min(1, 900 / img.width, 400 / img.height), c = document.createElement('canvas');
+        c.width = Math.round(img.width * esc2); c.height = Math.round(img.height * esc2);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const png = /png|svg|gif|webp/i.test(f.type); // mantém o fundo transparente do logo
+        salvarLogo(c.toDataURL(png ? 'image/png' : 'image/jpeg', .9)); URL.revokeObjectURL(img.src);
+      };
+      img.onerror = () => toast('Não consegui abrir essa imagem.', 'erro');
+      img.src = URL.createObjectURL(f);
+    };
     $('#editarEstrutura').onclick = () => {
       const E = estrutura();
       modal('Editar estrutura do contrato', `<div class="form">
@@ -1717,7 +1743,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612071215';
+  const VERSAO = '202612071245';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);

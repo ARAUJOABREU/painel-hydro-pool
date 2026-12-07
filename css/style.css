@@ -477,3 +477,34 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .painel h3.ec-tit::before,.painel h3.ec-tit::after{display:none}
 .ec-pessoa{background:radial-gradient(circle at 50% 22%,#6b8fb3 3.5px,transparent 4px),radial-gradient(ellipse 7px 6px at 50% 100%,#6b8fb3 98%,transparent 100%)}
 .ec-frota{grid-template-columns:repeat(3,1fr)}
+
+/* estrutura do contrato — visão grande */
+.ec-pagina{font-size:16px}
+.ec-cab{display:flex;align-items:center;gap:22px;margin-bottom:18px}
+.ec-logo{width:230px;height:100px;flex:none;border-radius:14px;background:#fff;border:2px dashed #cfc3d8;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;text-align:center;color:var(--suave,#777);font-size:12px;line-height:1.35}
+.ec-logo:has(img){border:1px solid var(--borda,#eee5dd);padding:8px}
+.ec-logo img{max-width:100%;max-height:100%;object-fit:contain}
+.ec-cab-t{flex:1}.ec-cab-t h1{font-size:34px;margin:0}.ec-cab-t p{margin:4px 0 0;font-size:16px;color:var(--suave,#666)}
+.ec-cab .acoes{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ec-pagina .ec-grid{gap:18px;min-height:calc(100vh - 230px)}
+.ec-pagina .painel{padding:22px 24px}
+.ec-pagina .painel h3.ec-tit{font-size:15px;padding:9px 24px;margin:-6px 0 18px -24px}
+.ec-pagina .ec-bloco h4{font-size:17px;margin:10px 0 8px}
+.ec-pagina .ec-bloco p{font-size:17px;line-height:1.6;margin-bottom:22px}
+.ec-pagina .ec-contrato{padding-top:20px;gap:24px}
+.ec-pagina .ec-contrato b{font-size:64px}.ec-pagina .ec-contrato small{font-size:13px}.ec-pagina .ec-contrato strong{font-size:22px}
+.ec-pagina .ec-dir{gap:18px}
+.ec-pagina .ec-frota{gap:16px}.ec-pagina .ec-frota>div{padding:22px 10px;gap:8px}
+.ec-pagina .ec-frota b{font-size:56px}.ec-pagina .ec-frota span{font-size:14px}
+.ec-pagina .ec-ok,.ec-pagina .ec-dif{font-size:13px;padding:3px 10px}
+.ec-pagina .ec-lin2{gap:18px;flex:1}.ec-pagina .ec-lin2>.painel{height:100%}
+.ec-pagina .ec-equipe li{font-size:17px;padding:10px 0}
+.ec-pagina .ec-total b{font-size:64px}.ec-pagina .ec-total small{font-size:13px}
+.ec-pagina .ec-pessoas{grid-template-columns:repeat(4,20px);gap:9px}
+.ec-pagina .ec-pessoa{width:20px;height:23px;background:radial-gradient(circle at 50% 22%,#6b8fb3 5px,transparent 5.5px),radial-gradient(ellipse 10px 8px at 50% 100%,#6b8fb3 98%,transparent 100%)}
+.ec-pagina .ec-org{padding-top:14px}
+.ec-pagina .ec-org li,.ec-pagina .ec-org li>ul{padding-top:22px}
+.ec-pagina .ec-org li::before,.ec-pagina .ec-org li>ul::before{height:22px}
+.ec-pagina .ec-org ul{gap:16px}
+.ec-pagina .ec-no{font-size:15px;padding:10px 16px;max-width:190px;border-radius:8px}
+@media (max-width:1100px){.ec-cab{flex-wrap:wrap}.ec-pagina .ec-grid{min-height:0}}
