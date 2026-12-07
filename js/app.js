@@ -1043,6 +1043,8 @@
     titulo: 'Central de Transportes MPSA – Transporte Interno (POOL) e Externo de Colaboradores',
     interno: 'Atendimento aos deslocamentos internos na MPSA: transporte de colaboradores entre áreas, transporte de materiais, veículos para manutenção e lavagem, e demandas operacionais do dia a dia.',
     externo: 'Transporte de funcionários em viagens a serviço entre municípios e unidades (ex.: Paragominas × Belém × Barcarena), deslocamentos para TFD e atendimentos externos programados.',
+    obj_interno: 'O POOL é um serviço de atendimento interno da MPSA. O processo foi criado para otimizar os deslocamentos e apoiar as atividades operacionais, proporcionando maior agilidade, segurança e eficiência no atendimento às demandas do dia a dia. Dessa forma, o POOL contribui para a otimização do tempo de deslocamento e melhor direcionamento dos recursos, garantindo suporte adequado às necessidades da operação.',
+    obj_externo: 'O serviço de Táxi é destinado ao transporte de colaboradores em viagens a serviço, garantindo o deslocamento entre municípios e unidades operacionais. Também contempla o atendimento de TFD (Tratamento Fora de Domicílio), além de deslocamentos para atividades profissionais, desde que devidamente programados e aprovados pelas respectivas gerências.',
     vigencia_anos: 5, inicio: '', medicao: 'Unidade de Posto de Trabalho',
     frota_pool: 5, frota_externa: 2,
     equipe: [
@@ -1086,8 +1088,8 @@
         <input type="file" id="arqLogo" accept="image/*" hidden></div>
       <div class="ec-grid">
         <div class="painel ec-escopo"><h3 class="ec-tit">Escopo da atuação</h3>
-          <div class="ec-bloco"><h4>Transporte interno – POOL</h4><p>${esc(E.interno)}</p></div>
-          <div class="ec-bloco ext"><h4>Transporte externo – Viagens</h4><p>${esc(E.externo)}</p></div>
+          <div class="ec-bloco"><h4>Transporte interno – POOL</h4>${E.obj_interno ? `<p>${esc(E.obj_interno)}</p>` : ''}${E.interno ? `<p class="ec-atende"><b>Atende:</b> ${esc(E.interno)}</p>` : ''}</div>
+          <div class="ec-bloco ext"><h4>Transporte externo – Viagens (Táxi)</h4>${E.obj_externo ? `<p>${esc(E.obj_externo)}</p>` : ''}${E.externo ? `<p class="ec-atende"><b>Atende:</b> ${esc(E.externo)}</p>` : ''}</div>
           <div class="ec-contrato"><div><b>${esc(E.vigencia_anos)}</b><small>anos de vigência${fim ? `<br>até ${fim} · ${resta}` : ''}</small></div><div><small>Medição por</small><strong>${esc(E.medicao)}</strong></div></div>
         </div>
         <div class="ec-dir">
@@ -1134,8 +1136,10 @@
       const E = estrutura();
       modal('Editar estrutura do contrato', `<div class="form">
         <label class="full">Título<input name="titulo" value="${esc(E.titulo)}"></label>
-        <label class="full">Escopo – Transporte interno (POOL)<textarea name="interno" rows="3">${esc(E.interno)}</textarea></label>
-        <label class="full">Escopo – Transporte externo (Viagens)<textarea name="externo" rows="3">${esc(E.externo)}</textarea></label>
+        <label class="full">Objetivo / descrição – POOL<textarea name="obj_interno" rows="4">${esc(E.obj_interno || '')}</textarea></label>
+        <label class="full">Principais atendimentos – POOL<textarea name="interno" rows="3">${esc(E.interno)}</textarea></label>
+        <label class="full">Objetivo / descrição – Táxi (viagens)<textarea name="obj_externo" rows="4">${esc(E.obj_externo || '')}</textarea></label>
+        <label class="full">Principais atendimentos – Táxi (viagens)<textarea name="externo" rows="3">${esc(E.externo)}</textarea></label>
         <label>Vigência (anos)<input name="vigencia_anos" type="number" min="0" value="${esc(E.vigencia_anos)}"></label>
         <label>Início do contrato<input name="inicio" type="date" value="${esc(E.inicio || '')}"></label>
         <label class="full">Medição por<input name="medicao" value="${esc(E.medicao)}"></label>
@@ -1145,7 +1149,7 @@
         salvar: async m => {
           const g = n => $(`[name=${n}]`, m).value.trim();
           const equipe = g('equipe').split('\n').map(l => l.split(';').map(x => x.trim())).filter(c => c[0]).map(c => ({ funcao: c[0], qtd: +c[1] || 0, chefe: c[2] || '' }));
-          const novo = { titulo: g('titulo'), interno: g('interno'), externo: g('externo'), vigencia_anos: +g('vigencia_anos') || 0, inicio: g('inicio'), medicao: g('medicao'), frota_pool: +g('frota_pool') || 0, frota_externa: +g('frota_externa') || 0, equipe };
+          const novo = { titulo: g('titulo'), obj_interno: g('obj_interno'), obj_externo: g('obj_externo'), interno: g('interno'), externo: g('externo'), vigencia_anos: +g('vigencia_anos') || 0, inicio: g('inicio'), medicao: g('medicao'), frota_pool: +g('frota_pool') || 0, frota_externa: +g('frota_externa') || 0, equipe };
           const valor = JSON.stringify(novo);
           const { error } = await sb.from('configuracoes').upsert({ chave: 'estrutura_contrato', valor, updated_at: new Date().toISOString() });
           if (error) { erro(error, 'Salvar estrutura do contrato'); return false; }
@@ -1743,7 +1747,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612071245';
+  const VERSAO = '202612071300';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);

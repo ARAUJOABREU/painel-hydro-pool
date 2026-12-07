@@ -508,3 +508,4 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .ec-pagina .ec-org ul{gap:16px}
 .ec-pagina .ec-no{font-size:15px;padding:10px 16px;max-width:190px;border-radius:8px}
 @media (max-width:1100px){.ec-cab{flex-wrap:wrap}.ec-pagina .ec-grid{min-height:0}}
+.ec-pagina .ec-bloco p{margin-bottom:10px}.ec-pagina .ec-bloco p.ec-atende{font-size:15px;background:var(--fundo2,#f6f1ed);border-left:4px solid #2e7d5b;border-radius:6px;padding:8px 12px;margin-bottom:22px}.ec-pagina .ec-bloco.ext p.ec-atende{border-left-color:#c0392b}
