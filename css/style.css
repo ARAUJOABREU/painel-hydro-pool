@@ -476,3 +476,4 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .painel h3.ec-tit{display:inline-block;width:auto;color:#fff;background:#3b2a4a;border-radius:0 20px 20px 0;padding:7px 20px;margin:-4px 0 12px -18px;font-size:12.5px;letter-spacing:.05em;text-transform:uppercase}
 .painel h3.ec-tit::before,.painel h3.ec-tit::after{display:none}
 .ec-pessoa{background:radial-gradient(circle at 50% 22%,#6b8fb3 3.5px,transparent 4px),radial-gradient(ellipse 7px 6px at 50% 100%,#6b8fb3 98%,transparent 100%)}
+.ec-frota{grid-template-columns:repeat(3,1fr)}

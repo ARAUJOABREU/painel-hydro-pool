@@ -1050,8 +1050,7 @@
       { funcao: 'Analista de Planejamento', qtd: 1, chefe: 'Preposto' },
       { funcao: 'TST', qtd: 1, chefe: 'Preposto' },
       { funcao: 'Motoristas – Pool', qtd: 5, chefe: 'Analista de Planejamento' },
-      { funcao: 'Motoristas – Externo', qtd: 2, chefe: 'Analista de Planejamento' },
-      { funcao: 'Frentistas – Posto Etanol', qtd: 2, chefe: 'Preposto' }
+      { funcao: 'Motoristas – Externo', qtd: 2, chefe: 'Analista de Planejamento' }
     ]
   };
   function estrutura() {
@@ -1060,10 +1059,10 @@
     return { ...ESTRUTURA_PADRAO, ...(e || {}) };
   }
   VIEWS.estrutura = () => {
-    const E = estrutura(), eq = E.equipe || [];
+    const E = estrutura(), eq = (E.equipe || []).filter(x => !/frentist/i.test(x.funcao)); // só o processo de transporte
     const total = eq.reduce((a, x) => a + (+x.qtd || 0), 0);
     const qtdDe = re => eq.filter(x => re.test(x.funcao)).reduce((a, x) => a + (+x.qtd || 0), 0);
-    const motPool = qtdDe(/motorist.*pool/i), motExt = qtdDe(/motorist.*(extern|viag|t[aá]xi)/i), frent = qtdDe(/frentist/i);
+    const motPool = qtdDe(/motorist.*pool/i), motExt = qtdDe(/motorist.*(extern|viag|t[aá]xi)/i);
     // o que está no cadastro hoje, para comparar com o contratado
     const vAtivos = S.veiculos.filter(v => v.ativo !== false), mAtivos = S.motoristas.filter(m => m.ativo !== false && !/analista|preposto|t[eé]cnico|tst/i.test(m.funcao || ''));
     const vPool = vAtivos.filter(v => /pool/i.test(v.categoria || '')).length, vExt = vAtivos.filter(v => /t[aá]xi|extern/i.test(v.categoria || '')).length;
@@ -1093,7 +1092,6 @@
               <div><b>${esc(E.frota_pool)}</b><span>Veículos 4x2<br>POOL (MPSA)</span>${conf(vPool, +E.frota_pool)}</div>
               <div><b>${esc(E.frota_externa)}</b><span>Veículos<br>viagens externas</span>${conf(vExt, +E.frota_externa)}</div>
               <div><b>${motPool + motExt}</b><span>Motoristas<br>${motPool} POOL + ${motExt} externo</span>${conf(mAtivos.length, motPool + motExt)}</div>
-              <div><b>${frent}</b><span>Frentistas<br>posto etanol</span></div>
             </div></div>
           <div class="ec-lin2">
             <div class="painel"><h3 class="ec-tit">Equipe direta</h3>
@@ -1719,7 +1717,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612071230';
+  const VERSAO = '202612071215';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
