@@ -343,7 +343,7 @@
       ${S.visGeral === 'separados' ? comparaFontes(filtrar(S.demandas, { ...S.f, registro: '' })) : ''}
 
       <div class="painel mapa-rotas"><h3><b class="h3t">Mapa das rotas e do movimento</b> <span id="mapaRotasInfo">viagens do filtro atual · dois dedos ou a rodinha do mouse para dar zoom</span></h3>
-        <div id="carrosInfo" class="carros-info">🚐 Procurando carros ao vivo…</div><div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div></div>
+        <div id="carrosInfo" class="carros-info">🚐 Procurando carros ao vivo…</div><div class="mr-wrap"><div id="mapaRotas"></div><div class="mr-top" id="mapaRotasTop"></div></div><div id="mapaRotaSel"></div></div>
 
       <h2 class="secao"><i style="background:var(--c-interno)"></i>Atendimentos do POOL Interno <small>atendimento ao público · medido à parte</small></h2>
       <div class="grid g3">
@@ -1680,7 +1680,7 @@
       if (de) mov.set(de.id, (mov.get(de.id) || 0) + 1);
       if (!o || !de || o.id === de.id) return;
       comLocal++;
-      const k = o.id + '>' + de.id, r = rotas.get(k) || { o, de, n: 0 }; r.n++; rotas.set(k, r);
+      const k = o.id + '>' + de.id, r = rotas.get(k) || { o, de, n: 0, v: [] }; r.n++; r.v.push(d); rotas.set(k, r);
     });
     const R = [...rotas.values()].sort((a, b) => b.n - a.n).slice(0, 20);
     const maxR = R[0]?.n || 1, maxM = Math.max(1, ...mov.values());
@@ -1694,8 +1694,9 @@
     const linhas = L.layerGroup().addTo(mapa);
     S._carrosMapa = { L, el, camada: L.layerGroup().addTo(mapa), marcas: new Map() };
     atualizarCarros();
-    let calor = null;
+    let calor = null, sel = null, geosAtual = null, linhasRota = [];
     const desenhar = geos => {
+      geosAtual = geos; linhasRota = [];
       linhas.clearLayers(); if (calor) mapa.removeLayer(calor);
       const pc = [];
       // calor: locais (peso pelo movimento) + pontos ao longo das rotas (peso pelas viagens)
@@ -1705,17 +1706,49 @@
       [...R].reverse().forEach(r => {
         const g = geos[R.indexOf(r)], f = r.n / maxR;
         L.polyline(g, { color: '#ffffff', weight: 3 + 7 * f, opacity: .55, interactive: false }).addTo(linhas);
-        L.polyline(g, { color: corDe(f), weight: 1.5 + 6 * f, opacity: .95 }).bindTooltip(`${esc(r.o.nome)} → ${esc(r.de.nome)}: ${num(r.n)} viagem(ns)`, { sticky: true }).addTo(linhas);
+        const ln = L.polyline(g, { color: corDe(f), weight: Math.max(5, 1.5 + 6 * f), opacity: .95 }).bindTooltip(`${esc(r.o.nome)} → ${esc(r.de.nome)}: ${num(r.n)} viagem(ns) · clique para ver`, { sticky: true }).addTo(linhas);
+        ln.on('click', e => { L.DomEvent.stopPropagation(e); selecionar(R.indexOf(r)); });
+        linhasRota[R.indexOf(r)] = ln;
       });
+      if (sel != null) selecionar(sel, false);
       [...mov.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).forEach(([id, n]) => { const l = S.locais.find(x => x.id === id); if (l) L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'rotulo-calor', html: `${esc(l.nome)}<b>${num(n)}</b>` }), interactive: false }).addTo(linhas); });
     };
+    // selecionar uma rota: destaca no mapa e mostra as viagens dela com os horários
+    const hm = x => x ? String(x).slice(0, 5) : '—';
+    function selecionar(i, enquadrar = true) {
+      sel = i; const r = R[i];
+      linhasRota.forEach((ln, j) => ln && ln.setStyle(j === i ? { color: '#1565c0', weight: 9, opacity: 1 } : { color: corDe(R[j].n / maxR), weight: Math.max(5, 1.5 + 6 * R[j].n / maxR), opacity: i == null ? .95 : .18 }));
+      if (i == null) { if (calor) calor.setOptions({ minOpacity: .25 }); $('#mapaRotaSel').innerHTML = ''; $$('[data-rota]').forEach(b => b.classList.remove('on')); return; }
+      linhasRota[i]?.bringToFront();
+      if (enquadrar && geosAtual?.[i]) mapa.fitBounds(L.latLngBounds(geosAtual[i]).pad(.25));
+      $$('[data-rota]').forEach(b => b.classList.toggle('on', +b.dataset.rota === i));
+      const V = [...r.v].sort((a, b) => (b.data + (b.hora || '')).localeCompare(a.data + (a.hora || '')));
+      const esp = V.map(d => minutosEntre(d.hora, d.hora_fim)).filter(x => x != null && x >= 0 && x < 180);
+      const via = V.map(d => minutosEntre(d.hora_fim, d.hora_destino)).filter(x => x != null && x >= 0 && x < 180);
+      const media = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null;
+      const hs = {}; V.forEach(d => { const h = parseInt(d.hora_fim || d.hora); if (!isNaN(h)) hs[h] = (hs[h] || 0) + 1; });
+      const pico = Object.entries(hs).sort((a, b) => b[1] - a[1])[0];
+      $('#mapaRotaSel').innerHTML = `<div class="rota-sel"><div class="rs-cab"><div><b>${esc(r.o.nome)} → ${esc(r.de.nome)}</b>
+          <span>${num(r.n)} viagem(ns)${media(esp) != null ? ` · espera média <b>${media(esp)} min</b>` : ''}${media(via) != null ? ` · viagem média <b>${media(via)} min</b>` : ''}${pico ? ` · horário mais comum <b>${pico[0]}h</b>` : ''}</span></div>
+          <button class="btn claro" id="rsFechar">✕ Ver todas as rotas</button></div>
+        <div class="tabela"><table><thead><tr><th>Data</th><th>Solicitou</th><th>POOL chegou no passageiro</th><th>Chegou no destino</th><th>Conferência pelo GPS (cercas)</th><th>Motorista · carro</th></tr></thead><tbody>
+        ${V.slice(0, 30).map(d => { const c = conferencia(d);
+          const gps = !c ? '<small class="sub">—</small>' : c.semGps ? '<small class="sub">sem GPS do carro no dia</small>'
+            : `origem ${c.o ? `<b>${c.o.h}</b>` : '<span class="venc vencido">não passou</span>'} · destino ${c.d ? `<b>${c.d.h}</b>` : '<span class="venc vencido">não passou</span>'}`;
+          return `<tr><td>${fmtData(d.data)}</td><td>${hm(d.hora)}</td><td>${hm(d.hora_fim)}</td><td>${d.hora_destino ? (d.chegada_gps ? '📍 ' : d.hora_destino_estimada ? '≈ ' : '') + hm(d.hora_destino) : '—'}</td><td>${gps}</td><td>${esc(primeiroNome(nomeMot(d.motorista_id)) || '—')}${d.veiculo_id ? ' · ' + esc(codVei(d.veiculo_id)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="sub">Horários anotados pelo motorista (app) ou da folha. ≈ = chegada estimada pelo tempo médio da rota · 📍 = chegada medida pela cerca. A conferência mostra a hora em que o GPS viu o carro entrar na cerca da origem e do destino.${V.length > 30 ? ` Mostrando as 30 mais recentes de ${num(V.length)}.` : ''}</p></div>`;
+      $('#rsFechar').onclick = () => { selecionar(null); };
+      $('#mapaRotaSel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    mapa.on('click', () => sel != null && selecionar(null));
     desenhar(R.map(r => [[r.o.lat, r.o.lng], [r.de.lat, r.de.lng]]));
     // legenda
     const leg = L.control({ position: 'bottomleft' });
     leg.onAdd = () => { const d = L.DomUtil.create('div', 'leg-mapa'); d.innerHTML = '<b>Movimento</b><span style="background:linear-gradient(90deg,#2e7d32,#9ccc65,#fdd835,#fb8c00,#d32f2f)"></span><small>menos</small><small style="float:right">mais</small><div class="leg-carro">🚐 carro ao vivo pelo celular<br><i>cinza = sem sinal há mais de 10 min</i></div>'; return d; };
     leg.addTo(mapa);
-    $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 8).map((r, i) => `<div class="mr-l"><span class="mr-n" style="background:${corDe(r.n / maxR)}">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></div>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
-      <p class="sub">${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados como cerca.` : ''} Traçado pelas estradas do OpenStreetMap; onde a via interna não existe no mapa, a rota aparece em linha reta.</p>`;
+    $('#mapaRotasTop').innerHTML = `<h4>Rotas mais feitas</h4>${R.slice(0, 10).map((r, i) => `<button type="button" class="mr-l" data-rota="${i}" title="Ver esta rota no mapa e as viagens dela"><span class="mr-n" style="background:${corDe(r.n / maxR)}">${i + 1}</span><span>${esc(r.o.nome)} → ${esc(r.de.nome)}</span><b>${num(r.n)}</b></button>`).join('') || '<div class="vazio">Sem rotas com locais cadastrados.</div>'}
+      <p class="sub"><b>Clique numa rota</b> (aqui ou no mapa) para ver as viagens e os horários dela. ${lista.length ? `${num(Math.round(comLocal / lista.length * 100))}% das viagens do filtro têm origem e destino cadastrados como cerca.` : ''} Traçado pelas estradas do OpenStreetMap; onde a via interna não existe no mapa, a rota aparece em linha reta.</p>`;
+    $$('[data-rota]').forEach(b => b.onclick = () => selecionar(sel === +b.dataset.rota ? null : +b.dataset.rota));
     // depois busca o traçado pelas estradas
     const geos = await Promise.all(R.map(r => tracado(r.o, r.de)));
     if (document.body.contains(el)) desenhar(geos);
@@ -1731,9 +1764,12 @@
       if (min > 12 * 60) return; // posição de mais de 12 h: não mostra
       vivos.add(c.veiculo_id);
       const v = byId('veiculos', c.veiculo_id), m = byId('motoristas', c.motorista_id);
-      const quando = min < 1 ? 'agora' : min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h`;
-      const html = `<div class="carro-vivo${min > 10 ? ' parado' : ''}"><span>🚐</span><b>${esc(v?.codigo || 'carro')}</b><small>${quando}</small></div>`;
-      const dica = `${esc(v?.codigo || 'Carro')}${m ? ' · ' + esc(m.nome) : ''}<br>${c.local_nome ? '📍 em ' + esc(c.local_nome) + '<br>' : ''}${c.velocidade != null ? num(Math.round(c.velocidade * 3.6)) + ' km/h · ' : ''}${quando}`;
+      const quando = min < 1 ? 'agora' : min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h ${min % 60 ? (min % 60) + ' min' : ''}`;
+      const hora = hhTs(c.em), vivo = min <= 10;
+      const html = `<div class="carro-vivo${vivo ? '' : ' parado'}"><span>🚐</span><b>${esc(v?.codigo || 'carro')}</b><small>${vivo ? quando : 'sem sinal desde ' + hora}</small></div>`;
+      // a velocidade só vale para a posição recente (senão parece que o carro ainda está andando)
+      const vel = c.velocidade != null && min <= 3 ? ` · ${num(Math.round(c.velocidade * 3.6))} km/h` : '';
+      const dica = `<b>${esc(v?.codigo || 'Carro')}</b>${m ? ' · ' + esc(m.nome) : ''}<br>${c.local_nome ? '📍 ' + (vivo ? 'está em ' : 'estava em ') + esc(c.local_nome) + '<br>' : ''}Última posição recebida às <b>${hora}</b> (${quando})${vel}${vivo ? '' : '<br><i>O celular parou de mandar a localização</i>'}`;
       let mk = M.marcas.get(c.veiculo_id);
       if (!mk) { mk = L.marker([c.lat, c.lng], { zIndexOffset: 1000 }).bindTooltip('', { direction: 'top', offset: [0, -14] }).addTo(M.camada); M.marcas.set(c.veiculo_id, mk); }
       mk.setLatLng([c.lat, c.lng]);
@@ -1747,7 +1783,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612071300';
+  const VERSAO = '202612171330';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);

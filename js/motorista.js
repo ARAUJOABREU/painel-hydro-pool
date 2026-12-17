@@ -461,7 +461,8 @@
     if (!monitores().length && travaTela) { travaTela.release().catch(() => { }); travaTela = null; }
     statusRede();
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') vigiarChegadas(); });
+  // voltou para o app: religa o serviço de localização do Android (se o celular tiver fechado) e confere o envio
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { rastreioDe = null; vigiarChegadas(); } });
   // posições do carro: vão para o servidor, que mostra o carro no mapa do painel e registra entrada/saída nas cercas.
   // No APK, um serviço do Android envia a localização o tempo todo (mesmo com a tela apagada).
   const nativo = () => !!(window.AndroidVoz && AndroidVoz.iniciarRastreio);

@@ -509,3 +509,10 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .ec-pagina .ec-no{font-size:15px;padding:10px 16px;max-width:190px;border-radius:8px}
 @media (max-width:1100px){.ec-cab{flex-wrap:wrap}.ec-pagina .ec-grid{min-height:0}}
 .ec-pagina .ec-bloco p{margin-bottom:10px}.ec-pagina .ec-bloco p.ec-atende{font-size:15px;background:var(--fundo2,#f6f1ed);border-left:4px solid #2e7d5b;border-radius:6px;padding:8px 12px;margin-bottom:22px}.ec-pagina .ec-bloco.ext p.ec-atende{border-left-color:#c0392b}
+
+/* rota selecionada no mapa */
+.mr-top .mr-l{width:100%;background:none;border:0;border-radius:8px;cursor:pointer;font:inherit;color:inherit;text-align:left}
+.mr-top .mr-l:hover{background:var(--fundo2,#f3eee9)}.mr-top .mr-l.on{background:#e3eefb;outline:2px solid #1565c0}
+.rota-sel{margin-top:14px;border:2px solid #1565c0;border-radius:12px;padding:14px 16px;background:var(--card,#fff)}
+.rs-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:10px}
+.rs-cab b{font-size:17px}.rs-cab span{display:block;font-size:13px;color:var(--suave,#666);margin-top:3px}.rs-cab span b{font-size:13px;color:inherit}

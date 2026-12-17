@@ -382,3 +382,6 @@ grant select, insert, update, delete on public.passagens_cerca to anon, authenti
 -- ===== Rastreio ao vivo (2026-12): posicoes, posicao_atual, estado_cerca =====
 -- Tabelas, função dentro_cerca(), gatilho processar_posicao() (entrada/saída nas cercas calculadas no servidor)
 -- e limpeza diária (45 dias) aplicadas pela migração "rastreio_posicoes_cercas_servidor".
+
+-- 2026-12-17: processar_posicao() — posição com precisão entre 80 e 300 m (sem GPS bom) atualiza o carro no mapa,
+-- mas não decide entrada/saída de cerca (migração posicao_imprecisa_atualiza_mapa).

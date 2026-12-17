@@ -55,6 +55,9 @@ public class RastreioService extends Service implements LocationListener {
     static final long PARADO_MS = 8 * 60000L;           // 8 min: o painel continua mostrando o carro azul (cinza só depois de 10 min)
     static final long PARADO_ECONOMIA_MS = 30 * 60000L; // bateria do celular em 50% ou menos
     static final int BATERIA_ECONOMIA = 50;
+    static final long VIGIA_MS = 15 * 60000L;  // alarme de segurança: religa o GPS/serviço se o Android tiver parado
+    static final long PARADO_ENVIO_MS = 60000; // carro parado: manda a posição pelo menos 1 vez por minuto
+    private long ultimaFixQualquer = 0;
 
     private LocationManager lm;
     private HandlerThread fio;
@@ -72,6 +75,8 @@ public class RastreioService extends Service implements LocationListener {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         SharedPreferences p = getSharedPreferences(PREF, MODE_PRIVATE);
+        if (carro == null) carro = "carro";
+        try { iniciarPrimeiroPlano(false); } catch (Exception ignored) { } // obrigatório logo no início (alarme de segurança)
         if (intent != null && intent.hasExtra("cfg")) p.edit().putString("cfg", intent.getStringExtra("cfg")).putBoolean("ligado", true).apply();
         try {
             JSONObject c = new JSONObject(p.getString("cfg", "{}"));
@@ -97,7 +102,9 @@ public class RastreioService extends Service implements LocationListener {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(energia, f, null, h, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(energia, f, null, h);
             Estado.autoPermissoes(this);
+            carregarFila();
             h.postDelayed(this::enviarPeriodico, ENVIO_MS);
+            h.postDelayed(this::vigiarGps, 60000);
         }
         String acao = intent != null ? intent.getAction() : null;
         if (ACAO_TIQUE.equals(acao)) h.post(this::tiqueParado);
@@ -113,6 +120,7 @@ public class RastreioService extends Service implements LocationListener {
         rodando = !modoCarro || tomada;
         if (rodando) {
             cancelarAlarme();
+            agendarVigia();
             trava.acquire();
             ligarGps();
             Estado.marcarModo(this, modoCarro ? "rodando" : "normal");
@@ -128,8 +136,8 @@ public class RastreioService extends Service implements LocationListener {
     private void ligarGps() {
         if (gpsLigado || lm == null) return;
         try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000, 10, this, fio.getLooper());
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30000, 25, this, fio.getLooper());
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000, 0, this, fio.getLooper());
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20000, 0, this, fio.getLooper());
             gpsLigado = true;
         } catch (SecurityException e) { pararTudo(); }
     }
@@ -141,7 +149,8 @@ public class RastreioService extends Service implements LocationListener {
 
     /** Carro desligado: acorda, pega uma posição, envia o que estiver na fila e agenda a próxima vez. */
     private void tiqueParado() {
-        if (rodando) return;
+        if (rodando) { ligarGps(); enviarTudo(); agendarVigia(); return; } // alarme de segurança
+        
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         final PowerManager.WakeLock curta = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pool:parado");
         curta.setReferenceCounted(false);
@@ -185,13 +194,38 @@ public class RastreioService extends Service implements LocationListener {
 
     private PendingIntent intentTique() {
         Intent i = new Intent(this, RastreioService.class).setAction(ACAO_TIQUE);
-        return PendingIntent.getService(this, 1, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        int fl = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        return Build.VERSION.SDK_INT >= 26 ? PendingIntent.getForegroundService(this, 1, i, fl) : PendingIntent.getService(this, 1, i, fl);
     }
 
     private void agendarProximo() {
         long ms = Estado.bateria(this) <= BATERIA_ECONOMIA ? PARADO_ECONOMIA_MS : PARADO_MS;
         AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
         am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, intentTique());
+    }
+
+    /** Rodando: alarme a cada 15 min que acorda/religa o serviço se o Android o tiver parado. */
+    private void agendarVigia() {
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + VIGIA_MS, intentTique());
+    }
+
+    /** A cada minuto: se o GPS ficou mais de 2 min sem dar posição, desliga e liga de novo. */
+    private void vigiarGps() {
+        if (rodando && gpsLigado && System.currentTimeMillis() - ultimaFixQualquer > 120000) { desligarGps(); ligarGps(); }
+        if (rodando && trava != null && !trava.isHeld()) trava.acquire();
+        if (h != null) h.postDelayed(this::vigiarGps, 60000);
+    }
+
+    // fila guardada no celular: se o Android fechar o app sem sinal, as posições não se perdem
+    private void salvarFila() {
+        try { JSONArray a; synchronized (fila) { a = new JSONArray(); for (JSONObject o : fila) a.put(o); }
+            getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("filaSalva", a.toString()).apply(); } catch (Exception ignored) { }
+    }
+    private void carregarFila() {
+        try { JSONArray a = new JSONArray(getSharedPreferences(PREF, MODE_PRIVATE).getString("filaSalva", "[]"));
+            synchronized (fila) { for (int i = 0; i < a.length(); i++) fila.add(a.getJSONObject(i)); }
+            getSharedPreferences(PREF, MODE_PRIVATE).edit().remove("filaSalva").apply(); } catch (Exception ignored) { }
     }
 
     private void cancelarAlarme() {
@@ -216,11 +250,22 @@ public class RastreioService extends Service implements LocationListener {
     // ---------- posições ----------
     @Override
     public void onLocationChanged(Location l) {
-        if (l.hasAccuracy() && l.getAccuracy() > 80) return;
-        long ts = l.getTime() > 0 ? l.getTime() : System.currentTimeMillis();
+        long agora = System.currentTimeMillis();
+        boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
+        if (gps) ultimaFixQualquer = agora;
+        long ts = l.getTime() > 0 ? l.getTime() : agora;
         if (ts <= ultimoTs) return; // posição repetida ou mais velha que a última enviada
+        // precisão: GPS até 80 m; sem GPS há mais de 90 s (coberto, dentro de prédio), aceita a da rede até 300 m
+        float prec = l.hasAccuracy() ? l.getAccuracy() : 0;
+        if (prec > 80 && (gps || agora - ultimoTs < 90000 || prec > 300)) return;
+        if (!gps && agora - ultimaFixQualquer < 30000) return; // tem GPS bom: ignora a rede
         float[] d = new float[1];
-        if (ultimoTs > 0) { Location.distanceBetween(ultLat, ultLng, l.getLatitude(), l.getLongitude(), d); if (ts - ultimoTs < 10000 && d[0] < 10) return; }
+        if (ultimoTs > 0) {
+            Location.distanceBetween(ultLat, ultLng, l.getLatitude(), l.getLongitude(), d);
+            // andando: a cada ~10 s; parado: 1 vez por minuto (o carro continua azul no mapa e a cerca não fecha)
+            if (ts - ultimoTs < 10000) return;
+            if (d[0] < 10 && ts - ultimoTs < PARADO_ENVIO_MS) return;
+        }
         ultimoTs = ts; ultLat = l.getLatitude(); ultLng = l.getLongitude();
         try {
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -261,6 +306,7 @@ public class RastreioService extends Service implements LocationListener {
             Estado.marcarEnvio(this, System.currentTimeMillis(), resta);
         } catch (Exception e) { /* sem sinal: tenta de novo no próximo envio */
             synchronized (fila) { Estado.marcarPendentes(this, fila.size()); }
+            salvarFila();
         }
     }
 
@@ -270,6 +316,7 @@ public class RastreioService extends Service implements LocationListener {
 
     private void pararTudo() {
         cancelarAlarme();
+        try { stopForeground(true); } catch (Exception ignored) { }
         stopSelf();
     }
 
@@ -278,6 +325,7 @@ public class RastreioService extends Service implements LocationListener {
         cancelarAlarme();
         if (energia != null) { try { unregisterReceiver(energia); } catch (Exception ignored) { } energia = null; }
         desligarGps();
+        salvarFila();
         if (h != null) { h.removeCallbacksAndMessages(null); h.post(this::enviar); }
         if (fio != null) fio.quitSafely();
         if (trava != null && trava.isHeld()) trava.release();
