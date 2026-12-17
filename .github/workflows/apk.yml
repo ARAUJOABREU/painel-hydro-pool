@@ -33,5 +33,9 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk POOL-Motorista.apk
-          gh release delete app-motorista --yes --cleanup-tag || true
+          # troca só o arquivo do APK na página que já existe (apagar e recriar falhava no GitHub)
+          if gh release view app-motorista >/dev/null 2>&1; then
+            gh release upload app-motorista POOL-Motorista.apk --clobber && exit 0
+            gh release delete app-motorista --yes --cleanup-tag || true
+          fi
           gh release create app-motorista POOL-Motorista.apk --title "App do motorista (APK)" --notes "Instale no Android: baixe POOL-Motorista.apk e abra. Permita 'instalar apps desta fonte' se o celular pedir."
