@@ -1783,7 +1783,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612171330';
+  const VERSAO = '202612171515';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
@@ -1862,15 +1862,25 @@
     const dur = s2 => s2 == null ? '' : s2 < 60 ? `${s2} s` : `${Math.round(s2 / 60)} min`;
     // viagens do dia deste carro, conferidas com as cercas
     const V = (S.demandas || []).filter(d => d[campo] === alvo && d.data === H.dia && (!d.hora_fim || noHorario(H.dia + 'T' + d.hora_fim + ':00-03:00'))).sort((a, b) => String(a.hora_fim || '').localeCompare(String(b.hora_fim || '')));
-    const marca = (x, l, rot) => x ? `<span class="venc ok">✔ ${rot} ${x.h}</span>` : l ? `<span class="venc vencido">✘ não passou na cerca</span>` : '<span class="sub">sem cerca cadastrada</span>';
-    const conf = V.map(d => ({ d, c: conferencia(d) }));
-    const naoPassou = conf.filter(({ c }) => c && !c.semGps && ((c.lo && !c.o) || (c.ld && !c.d))).length;
+    // uma linha por viagem (vários passageiros = mesma viagem)
+    const porViagem = new Map(); V.forEach(d => { const k = d.viagem_id || d.id; const g = porViagem.get(k); if (g) g.pax++; else porViagem.set(k, { d, pax: 1 }); });
+    const pintarViagens = T => {
+    // o GPS estava mandando posição nesse horário? (senão não dá para dizer que "não passou")
+    const minsGps = T ? T.map(t => minTs(t.em)) : null;
+    const cobre = (de, ate) => !minsGps || minsGps.filter(m => m >= de && m <= ate).length >= 2;
+    const marca = (x, l, rot, de, ate) => x ? `<span class="venc ok">✔ ${rot} ${x.h}</span>` : !l ? '<span class="sub">sem cerca cadastrada</span>'
+      : !T ? '<span class="sub">conferindo…</span>' : cobre(de, ate) ? `<span class="venc vencido">✘ não passou na cerca</span>` : '<span class="venc alerta">⚠ sem GPS nesse horário</span>';
+    const conf = [...porViagem.values()].map(({ d, pax }) => { const hf = minDe(d.hora_fim || d.hora); return { d, pax, c: conferencia(d), jo: [hf - 20, hf + 20], jd: [hf, hf + 60] }; });
+    const naoPassou = conf.filter(({ c, jo, jd }) => c && !c.semGps && ((c.lo && !c.o && cobre(...jo)) || (c.ld && !c.d && cobre(...jd)))).length;
+    const semGps = conf.filter(({ c, jo, jd }) => c && !c.semGps && ((c.lo && !c.o && !cobre(...jo)) || (c.ld && !c.d && !cobre(...jd)))).length;
     $('#hViagens').innerHTML = V.length ? `<div class="tabela"><table><thead><tr><th>Hora anotada</th><th>Fonte</th><th>${porMot ? 'Carro' : 'Motorista'}</th><th>Origem</th><th>Na cerca da origem</th><th>Destino</th><th>Na cerca do destino</th></tr></thead><tbody>
-      ${conf.map(({ d, c }) => `<tr><td>${esc(d.hora_fim || '—')}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc((porMot ? codVei(d.veiculo_id) : primeiroNome(nomeMot(d.motorista_id))) || '—')}</td>
-        <td>${esc(d.origem || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.o, c.lo, 'chegou')}${c?.o && Math.abs(c.o.dif) > 10 ? ` <small class="sub">(${c.o.dif > 0 ? '+' : ''}${c.o.dif} min do anotado)</small>` : ''}</td>
-        <td>${esc(d.destino || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.d, c.ld, 'chegou')}</td></tr>`).join('')}</tbody></table></div>
-      <p class="sub">${naoPassou ? `<b>${naoPassou}</b> viagem(ns) com origem ou destino que o GPS não viu o carro passar.` : 'Todas as viagens com cerca e GPS passaram pelas cercas.'} A conferência usa a hora anotada (até 60 min de diferença na origem e até 3 h para chegar no destino).</p>`
+      ${conf.map(({ d, c, pax, jo, jd }) => `<tr><td>${esc(String(d.hora_fim || d.hora || '—').slice(0, 5))}${pax > 1 ? ` <small class="sub">· ${pax} passageiros</small>` : ''}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc((porMot ? codVei(d.veiculo_id) : primeiroNome(nomeMot(d.motorista_id))) || '—')}</td>
+        <td>${esc(d.origem || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.o, c.lo, 'chegou', ...jo)}${c?.o && Math.abs(c.o.dif) > 10 ? ` <small class="sub">(${c.o.dif > 0 ? '+' : ''}${c.o.dif} min do anotado)</small>` : ''}</td>
+        <td>${esc(d.destino || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.d, c.ld, 'chegou', ...jd)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="sub">${naoPassou ? `<b>${naoPassou}</b> viagem(ns) com origem ou destino que o GPS não viu o carro passar.` : 'Nenhuma viagem com GPS ligado deixou de passar pelas cercas.'}${semGps ? ` <b>${semGps}</b> viagem(ns) num horário em que o celular não estava mandando a localização (⚠ sem GPS).` : ''} A conferência usa a hora anotada (até 60 min de diferença na origem e até 3 h para chegar no destino).</p>`
       : `<div class="vazio">Nenhuma viagem lançada para este ${porMot ? 'motorista' : 'carro'} neste dia.</div>`;
+    };
+    pintarViagens(null);
     // lista das passagens
     $('#hPassagens').innerHTML = P.length ? P.map((p, i) => `<button type="button" class="hp" data-hp="${i}"><b>${hhTs(p.entrada)}</b><span>${esc(p.local_nome || '')}</span><small>${p.saida ? 'saiu ' + hhTs(p.saida) + ' · ficou ' + dur(p.permanencia_s) : p.sem_dados ? 'sem sinal depois' : 'ainda dentro'}${porMot ? (p.veiculo_id ? ' · ' + esc(codVei(p.veiculo_id)) : '') : p.motorista_id ? ' · ' + esc(primeiroNome(nomeMot(p.motorista_id))) : ''}</small></button>`).join('')
       : '<div class="vazio">Não passou por nenhuma cerca neste dia/horário.</div>';
@@ -1888,6 +1898,7 @@
     let T = [];
     try { T = (await posicoesDoDia(campo, alvo, H.dia)).filter(t => noHorario(t.em)); } catch (e) { $('#hResumo').textContent = 'Erro ao buscar o GPS: ' + (e.message || e); }
     if (!document.body.contains(el)) { mapa.remove(); return; }
+    pintarViagens(T);
     const linha = T.map(t => [t.lat, t.lng]);
     if (linha.length > 1) {
       // trechos separados quando o celular ficou mais de 5 min sem mandar posição

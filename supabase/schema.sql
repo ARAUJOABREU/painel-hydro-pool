@@ -385,3 +385,4 @@ grant select, insert, update, delete on public.passagens_cerca to anon, authenti
 
 -- 2026-12-17: processar_posicao() — posição com precisão entre 80 e 300 m (sem GPS bom) atualiza o carro no mapa,
 -- mas não decide entrada/saída de cerca (migração posicao_imprecisa_atualiza_mapa).
+-- 2026-12-17: cerca pequena (raio < 40 m) registra entrada com 1 posição dentro (migração cerca_pequena_entra_com_uma_posicao).
