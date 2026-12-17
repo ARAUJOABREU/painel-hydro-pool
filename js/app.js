@@ -1783,7 +1783,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612171515';
+  const VERSAO = '202612171540';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
@@ -1858,12 +1858,14 @@
     $('#hHoje').onclick = () => { H.dia = hojeISO(); H.de = H.ate = ''; mudou(); };
     $('#hAtualizar').onclick = mudou;
     const noHorario = ts => { const m = minTs(ts); return (!H.de || m >= minDe(H.de)) && (!H.ate || m <= minDe(H.ate) + .99); };
-    const P = (S.passagens || []).filter(p => p[campo] === alvo && p.data === H.dia && noHorario(p.entrada)).sort((a, b) => a.entrada.localeCompare(b.entrada));
+    const pegarP = () => (S.passagens || []).filter(p => p[campo] === alvo && p.data === H.dia && noHorario(p.entrada)).sort((a, b) => b.entrada.localeCompare(a.entrada)); // mais recente primeiro
+    let P = pegarP();
     const dur = s2 => s2 == null ? '' : s2 < 60 ? `${s2} s` : `${Math.round(s2 / 60)} min`;
     // viagens do dia deste carro, conferidas com as cercas
-    const V = (S.demandas || []).filter(d => d[campo] === alvo && d.data === H.dia && (!d.hora_fim || noHorario(H.dia + 'T' + d.hora_fim + ':00-03:00'))).sort((a, b) => String(a.hora_fim || '').localeCompare(String(b.hora_fim || '')));
+    const V = (S.demandas || []).filter(d => d[campo] === alvo && d.data === H.dia && (!d.hora_fim || noHorario(H.dia + 'T' + d.hora_fim + ':00-03:00'))).sort((a, b) => String(b.hora_fim || b.hora || '').localeCompare(String(a.hora_fim || a.hora || ''))); // última viagem primeiro
     // uma linha por viagem (vários passageiros = mesma viagem)
     const porViagem = new Map(); V.forEach(d => { const k = d.viagem_id || d.id; const g = porViagem.get(k); if (g) g.pax++; else porViagem.set(k, { d, pax: 1 }); });
+    let selV = null, Tvivo = null;
     const pintarViagens = T => {
     // o GPS estava mandando posição nesse horário? (senão não dá para dizer que "não passou")
     const minsGps = T ? T.map(t => minTs(t.em)) : null;
@@ -1873,21 +1875,27 @@
     const conf = [...porViagem.values()].map(({ d, pax }) => { const hf = minDe(d.hora_fim || d.hora); return { d, pax, c: conferencia(d), jo: [hf - 20, hf + 20], jd: [hf, hf + 60] }; });
     const naoPassou = conf.filter(({ c, jo, jd }) => c && !c.semGps && ((c.lo && !c.o && cobre(...jo)) || (c.ld && !c.d && cobre(...jd)))).length;
     const semGps = conf.filter(({ c, jo, jd }) => c && !c.semGps && ((c.lo && !c.o && !cobre(...jo)) || (c.ld && !c.d && !cobre(...jd)))).length;
-    $('#hViagens').innerHTML = V.length ? `<div class="tabela"><table><thead><tr><th>Hora anotada</th><th>Fonte</th><th>${porMot ? 'Carro' : 'Motorista'}</th><th>Origem</th><th>Na cerca da origem</th><th>Destino</th><th>Na cerca do destino</th></tr></thead><tbody>
-      ${conf.map(({ d, c, pax, jo, jd }) => `<tr><td>${esc(String(d.hora_fim || d.hora || '—').slice(0, 5))}${pax > 1 ? ` <small class="sub">· ${pax} passageiros</small>` : ''}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc((porMot ? codVei(d.veiculo_id) : primeiroNome(nomeMot(d.motorista_id))) || '—')}</td>
+    $('#hViagens').innerHTML = V.length ? `<div class="tabela"><table><thead><tr><th>Hora anotada <small>(clique para ver no mapa)</small></th><th>Fonte</th><th>${porMot ? 'Carro' : 'Motorista'}</th><th>Origem</th><th>Na cerca da origem</th><th>Destino</th><th>Na cerca do destino</th></tr></thead><tbody>
+      ${conf.map(({ d, c, pax, jo, jd }, iv) => `<tr class="linha-viagem${selV === iv ? ' on' : ''}" data-hv="${iv}" title="Clique para ver o caminho desta viagem no mapa"><td>${esc(String(d.hora_fim || d.hora || '—').slice(0, 5))}${pax > 1 ? ` <small class="sub">· ${pax} passageiros</small>` : ''}</td><td>${esc(fonteDe(d) === 'app' ? 'App' : 'Folha')}</td><td>${esc((porMot ? codVei(d.veiculo_id) : primeiroNome(nomeMot(d.motorista_id))) || '—')}</td>
         <td>${esc(d.origem || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.o, c.lo, 'chegou', ...jo)}${c?.o && Math.abs(c.o.dif) > 10 ? ` <small class="sub">(${c.o.dif > 0 ? '+' : ''}${c.o.dif} min do anotado)</small>` : ''}</td>
         <td>${esc(d.destino || '—')}</td><td>${!c || c.semGps ? '<span class="sub">sem GPS do carro</span>' : marca(c.d, c.ld, 'chegou', ...jd)}</td></tr>`).join('')}</tbody></table></div>
       <p class="sub">${naoPassou ? `<b>${naoPassou}</b> viagem(ns) com origem ou destino que o GPS não viu o carro passar.` : 'Nenhuma viagem com GPS ligado deixou de passar pelas cercas.'}${semGps ? ` <b>${semGps}</b> viagem(ns) num horário em que o celular não estava mandando a localização (⚠ sem GPS).` : ''} A conferência usa a hora anotada (até 60 min de diferença na origem e até 3 h para chegar no destino).</p>`
       : `<div class="vazio">Nenhuma viagem lançada para este ${porMot ? 'motorista' : 'carro'} neste dia.</div>`;
+    $$('[data-hv]').forEach(tr => tr.onclick = () => selecionarViagem(selV === +tr.dataset.hv ? null : +tr.dataset.hv, conf));
     };
+    let selecionarViagem = () => { };
     pintarViagens(null);
     // lista das passagens
-    $('#hPassagens').innerHTML = P.length ? P.map((p, i) => `<button type="button" class="hp" data-hp="${i}"><b>${hhTs(p.entrada)}</b><span>${esc(p.local_nome || '')}</span><small>${p.saida ? 'saiu ' + hhTs(p.saida) + ' · ficou ' + dur(p.permanencia_s) : p.sem_dados ? 'sem sinal depois' : 'ainda dentro'}${porMot ? (p.veiculo_id ? ' · ' + esc(codVei(p.veiculo_id)) : '') : p.motorista_id ? ' · ' + esc(primeiroNome(nomeMot(p.motorista_id))) : ''}</small></button>`).join('')
+    const pintarPassagens = () => { $('#hPassagens').innerHTML = P.length ? P.map((p, i) => `<button type="button" class="hp" data-hp="${i}"><b>${hhTs(p.entrada)}</b><span>${esc(p.local_nome || '')}</span><small>${p.saida ? 'saiu ' + hhTs(p.saida) + ' · ficou ' + dur(p.permanencia_s) : p.sem_dados ? 'sem sinal depois' : 'ainda dentro'}${porMot ? (p.veiculo_id ? ' · ' + esc(codVei(p.veiculo_id)) : '') : p.motorista_id ? ' · ' + esc(primeiroNome(nomeMot(p.motorista_id))) : ''}</small></button>`).join('')
       : '<div class="vazio">Não passou por nenhuma cerca neste dia/horário.</div>';
+      $$('[data-hp]').forEach(b => b.onclick = () => { const p = P[+b.dataset.hp], l = (S.locais || []).find(x => x.id === p.local_id); if (l && mapaH) mapaH.setView([l.lat, l.lng], 18); });
+    };
+    let mapaH = null;
+    pintarPassagens();
     // mapa com o trajeto
     let L; try { L = await carregarLeaflet(); } catch (e) { $('#mapaTrajeto').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const el = $('#mapaTrajeto'); if (!el) return;
-    const mapa = L.map(el, { zoomControl: true }).setView([-3.2505, -47.735], 14);
+    const mapa = mapaH = L.map(el, { zoomControl: true }).setView([-3.2505, -47.735], 14);
     camadaSatelite(L, mapa);
     const cercas = L.layerGroup().addTo(mapa), passou = new Set(P.map(p => p.local_id));
     (S.locais || []).filter(l => l.ativo).forEach(l => {
@@ -1898,34 +1906,80 @@
     let T = [];
     try { T = (await posicoesDoDia(campo, alvo, H.dia)).filter(t => noHorario(t.em)); } catch (e) { $('#hResumo').textContent = 'Erro ao buscar o GPS: ' + (e.message || e); }
     if (!document.body.contains(el)) { mapa.remove(); return; }
-    pintarViagens(T);
-    const linha = T.map(t => [t.lat, t.lng]);
-    if (linha.length > 1) {
-      // trechos separados quando o celular ficou mais de 5 min sem mandar posição
-      let tr = [linha[0]];
-      for (let i = 1; i < T.length; i++) {
-        if (T[i].veiculo_id !== T[i - 1].veiculo_id) { if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa); tr = []; }
-        else if (new Date(T[i].em) - new Date(T[i - 1].em) > 5 * 60000) { L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa); L.polyline([linha[i - 1], linha[i]], { color: '#f59e0b', weight: 3, dashArray: '6 8', opacity: .9 }).bindTooltip(`Sem sinal de ${hhTs(T[i - 1].em)} a ${hhTs(T[i].em)}`, { sticky: true }).addTo(mapa); tr = []; }
-        tr.push(linha[i]);
+    const camTraj = L.layerGroup().addTo(mapa), camSel = L.layerGroup().addTo(mapa);
+    const ponto = (cam, t, txt, cor) => L.marker([t.lat, t.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', html: `<div class="carro-vivo" style="background:${cor}"><span>${txt}</span><small>${hhTs(t.em)}</small></div>`, iconSize: null, iconAnchor: [12, 36] }) }).addTo(cam);
+    const aoVivo = () => H.dia === hojeISO() && !H.ate;
+    function desenhar(enquadrar) {
+      camTraj.clearLayers();
+      const linha = T.map(t => [t.lat, t.lng]);
+      if (linha.length > 1) {
+        // trechos separados quando o celular ficou mais de 5 min sem mandar posição
+        let tr = [linha[0]];
+        for (let i = 1; i < T.length; i++) {
+          if (T[i].veiculo_id !== T[i - 1].veiculo_id) { if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(camTraj); tr = []; }
+          else if (new Date(T[i].em) - new Date(T[i - 1].em) > 5 * 60000) { L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(camTraj); L.polyline([linha[i - 1], linha[i]], { color: '#f59e0b', weight: 3, dashArray: '6 8', opacity: .9 }).bindTooltip(`Sem sinal de ${hhTs(T[i - 1].em)} a ${hhTs(T[i].em)}`, { sticky: true }).addTo(camTraj); tr = []; }
+          tr.push(linha[i]);
+        }
+        if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(camTraj);
+        // bolinhas com a hora a cada ~5 min (passe o mouse para ver)
+        let ult = 0;
+        T.forEach(t => { const ms = new Date(t.em).getTime(); if (ms - ult < 5 * 60000) return; ult = ms;
+          L.circleMarker([t.lat, t.lng], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#2563eb', fillOpacity: 1 }).bindTooltip(`${hhTs(t.em)}${t.velocidade != null ? ' · ' + num(Math.round(t.velocidade * 3.6)) + ' km/h' : ''}`).addTo(camTraj); });
+        ponto(camTraj, T[0], '▶ início', '#15803d');
+        const ultT = T[T.length - 1], vivo = aoVivo() && Date.now() - new Date(ultT.em) < 10 * 60000;
+        ponto(camTraj, ultT, vivo ? '🚐 agora' : '■ fim', vivo ? '#1565c0' : '#b91c1c');
+        if (porMot) for (let i = 1; i < T.length; i++) if (T[i].veiculo_id !== T[i - 1].veiculo_id) ponto(camTraj, T[i], '🔁 ' + esc(codVei(T[i].veiculo_id) || 'outro carro'), '#7c3aed');
+        if (enquadrar) mapa.fitBounds(L.latLngBounds(linha).pad(.15));
+      } else if (enquadrar) {
+        const pts = (S.locais || []).filter(l => l.ativo).map(l => [l.lat, l.lng]);
+        if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.05)); else mapa.setView([-3.2505, -47.735], 14);
       }
-      if (tr.length > 1) L.polyline(tr, { color: '#2563eb', weight: 4, opacity: .9 }).addTo(mapa);
-      // bolinhas com a hora a cada ~5 min (passe o mouse para ver)
-      let ult = 0;
-      T.forEach(t => { const ms = new Date(t.em).getTime(); if (ms - ult < 5 * 60000) return; ult = ms;
-        L.circleMarker([t.lat, t.lng], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#2563eb', fillOpacity: 1 }).bindTooltip(`${hhTs(t.em)}${t.velocidade != null ? ' · ' + num(Math.round(t.velocidade * 3.6)) + ' km/h' : ''}`).addTo(mapa); });
-      const ponto = (t, txt, cor) => L.marker([t.lat, t.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', html: `<div class="carro-vivo" style="background:${cor}"><span>${txt}</span><small>${hhTs(t.em)}</small></div>`, iconSize: null, iconAnchor: [12, 36] }) }).addTo(mapa);
-      ponto(T[0], '▶ início', '#15803d'); ponto(T[T.length - 1], '■ fim', '#b91c1c');
-      if (porMot) for (let i = 1; i < T.length; i++) if (T[i].veiculo_id !== T[i - 1].veiculo_id) ponto(T[i], '🔁 ' + esc(codVei(T[i].veiculo_id) || 'outro carro'), '#7c3aed');
-      mapa.fitBounds(L.latLngBounds(linha).pad(.15));
-    } else {
-      const pts = (S.locais || []).filter(l => l.ativo).map(l => [l.lat, l.lng]);
-      if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.05)); else mapa.setView([-3.2505, -47.735], 14);
+      let km = 0; for (let i = 1; i < T.length; i++) { if (T[i].veiculo_id !== T[i - 1].veiculo_id) continue; const d = distM(T[i - 1].lat, T[i - 1].lng, T[i].lat, T[i].lng); if (d < 3000) km += d; }
+      $('#hResumo').innerHTML = (aoVivo() ? '<span class="ao-vivo">● ao vivo</span> ' : '') + (T.length ? `<b>${num(T.length)}</b> posições · ${hhTs(T[0].em)} às ${hhTs(T[T.length - 1].em)} · <b>${dec(km / 1000)} km</b> rodados · ${num(P.length)} passagem(ns) em cercas${porMot ? ' · carro(s): ' + esc([...new Set(T.map(t => codVei(t.veiculo_id)).filter(Boolean))].join(', ')) : ''}`
+        : (porMot ? 'Sem posições de GPS deste motorista neste dia' : 'Sem posições de GPS deste carro neste dia') + ' (o celular precisa estar com o app POOL aberto ou com o APK e o carro escolhido).');
     }
+    // clicar numa viagem: destaca no mapa o caminho feito entre o pedido e a chegada no destino
+    selecionarViagem = (iv, conf) => {
+      selV = iv; camSel.clearLayers();
+      $$('[data-hv]').forEach(tr => tr.classList.toggle('on', +tr.dataset.hv === iv));
+      if (iv == null) return;
+      const { d, c } = conf[iv];
+      const ini = minDe(d.hora || d.hora_fim) - 5;
+      const fimV = c?.d ? minDe(c.d.h) + 3 : minDe(d.hora_destino || d.hora_fim) + 15;
+      const seg = T.filter(t => { const m = minTs(t.em); return m >= ini && m <= fimV; });
+      const realce = nome => { const l = localDoNome(nome); if (!l) return; const op = { color: '#f97316', weight: 3, fillOpacity: .25 };
+        (Array.isArray(l.poligono) && l.poligono.length >= 3 ? L.polygon(l.poligono, op) : L.circle([l.lat, l.lng], { radius: l.raio_m, ...op })).addTo(camSel); return l; };
+      const lo = realce(d.origem), ld = realce(d.destino);
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (seg.length < 2) {
+        toast(`Sem GPS do carro entre ${String(d.hora || d.hora_fim).slice(0, 5)} e o destino. Mostrando só as cercas da viagem.`, 'aviso');
+        const pts = [lo, ld].filter(Boolean).map(l => [l.lat, l.lng]); if (pts.length) mapa.fitBounds(L.latLngBounds(pts).pad(.4)); return;
+      }
+      L.polyline(seg.map(t => [t.lat, t.lng]), { color: '#fff', weight: 11, opacity: .9 }).addTo(camSel);
+      L.polyline(seg.map(t => [t.lat, t.lng]), { color: '#f97316', weight: 7, opacity: 1 }).bindTooltip(`${esc(d.origem || '?')} → ${esc(d.destino || '?')}`, { sticky: true }).addTo(camSel);
+      ponto(camSel, seg[0], '🟢 ' + esc(d.origem || 'saída'), '#15803d');
+      ponto(camSel, seg[seg.length - 1], '🏁 ' + esc(d.destino || 'chegada'), '#c2410c');
+      mapa.fitBounds(L.latLngBounds(seg.map(t => [t.lat, t.lng])).pad(.25));
+    };
+    pintarViagens(T);
+    desenhar(true);
     setTimeout(() => mapa.invalidateSize(), 150);
-    let km = 0; for (let i = 1; i < T.length; i++) { if (T[i].veiculo_id !== T[i - 1].veiculo_id) continue; const d = distM(T[i - 1].lat, T[i - 1].lng, T[i].lat, T[i].lng); if (d < 3000) km += d; }
-    $('#hResumo').innerHTML = T.length ? `<b>${num(T.length)}</b> posições · ${hhTs(T[0].em)} às ${hhTs(T[T.length - 1].em)} · <b>${dec(km / 1000)} km</b> rodados · ${num(P.length)} passagem(ns) em cercas${porMot ? ' · carro(s): ' + esc([...new Set(T.map(t => codVei(t.veiculo_id)).filter(Boolean))].join(', ')) : ''}`
-      : (porMot ? 'Sem posições de GPS deste motorista neste dia' : 'Sem posições de GPS deste carro neste dia') + ' (o celular precisa estar com o app POOL aberto ou com o APK e o carro escolhido).';
-    $$('[data-hp]').forEach(b => b.onclick = () => { const p = P[+b.dataset.hp], l = (S.locais || []).find(x => x.id === p.local_id); if (l) mapa.setView([l.lat, l.lng], 18); });
+    // hoje: o trajeto cresce sozinho com as posições novas (a cada 20 s)
+    if (aoVivo()) {
+      const vigia = setInterval(async () => {
+        if (!document.body.contains(el)) { clearInterval(vigia); return; }
+        try {
+          const desde = T.length ? T[T.length - 1].em : H.dia + 'T00:00:00-03:00';
+          const { data } = await sb.from('posicoes').select('lat,lng,em,velocidade,precisao,motorista_id,veiculo_id').eq(campo, alvo).gt('em', desde).order('em').limit(1000);
+          const novas = (data || []).filter(t => noHorario(t.em));
+          const P2 = pegarP(), mudouP = P2.length !== P.length || (P2[0] && P[0] && (P2[0].id !== P[0].id || P2[0].saida !== P[0].saida));
+          if (!novas.length && !mudouP) return;
+          T.push(...novas); P = P2;
+          desenhar(false); pintarPassagens(); pintarViagens(T);
+          if (selV != null) $$('[data-hv]').forEach(tr => tr.classList.toggle('on', +tr.dataset.hv === selV));
+        } catch { }
+      }, 20000);
+    }
   };
 
   VIEWS.locais = () => `

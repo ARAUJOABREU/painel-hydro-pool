@@ -517,3 +517,6 @@ html[data-tema=escuro] .mr-n{color:#141113}
 .rs-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:10px}
 .rs-cab b{font-size:17px}.rs-cab span{display:block;font-size:13px;color:var(--suave,#666);margin-top:3px}.rs-cab span b{font-size:13px;color:inherit}
 .venc.alerta{background:#fff1d6;color:#8a5a00}
+
+.linha-viagem{cursor:pointer}.linha-viagem:hover td{background:#eef4fc}.linha-viagem.on td{background:#ffedd5;font-weight:600}
+.ao-vivo{color:#16a34a;font-weight:700;animation:pisca 1.6s infinite}@keyframes pisca{50%{opacity:.35}}
