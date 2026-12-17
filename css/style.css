@@ -520,3 +520,4 @@ html[data-tema=escuro] .mr-n{color:#141113}
 
 .linha-viagem{cursor:pointer}.linha-viagem:hover td{background:#eef4fc}.linha-viagem.on td{background:#ffedd5;font-weight:600}
 .ao-vivo{color:#16a34a;font-weight:700;animation:pisca 1.6s infinite}@keyframes pisca{50%{opacity:.35}}
+.imp-he .cards{margin:10px 0}.aviso-imp{background:#fff1d6;color:#8a5a00;border-radius:8px;padding:8px 12px;font-size:13px}

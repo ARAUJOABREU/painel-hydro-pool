@@ -751,7 +751,7 @@
     S._heFiltradas = L;
     return `
       <div class="topo"><div><h1>Horas extras</h1><p class="sub">Planejamento e controle de horas extras da equipe</p></div>
-        <div class="acoes">${ed ? '<button class="btn verde" id="novaHE">＋ Lançar horas</button>' : ''}<button class="btn claro" id="exportarHE">⬇ Exportar Excel</button></div></div>
+        <div class="acoes">${ed ? '<button class="btn verde" id="novaHE">＋ Lançar horas</button><button class="btn claro" id="importarHE" title="Envie uma planilha com Colaborador, Data, Horas e Motivo: adiciona as novas e atualiza as que já existem">⬆ Importar Excel</button><input type="file" id="arqHE" accept=".xlsx,.xls,.csv" hidden>' : ''}<button class="btn claro" id="exportarHE">⬇ Exportar Excel</button></div></div>
       <div class="filtros">
         <label>Mês<select id="heMes"><option value="todos">Todos os meses</option>${meses.map(m => `<option value="${m}" ${m === F.mes ? 'selected' : ''}>${fmtMes(m)}</option>`).join('')}</select></label>
         <label>Motorista<select id="heMot">${opcoes(S.motoristas.map(m => [m.id, m.nome]), F.motorista)}</select></label>
@@ -774,7 +774,9 @@
     $('#heMes').addEventListener('change', e => { S.he.mes = e.target.value; render(); });
     $('#heMot').addEventListener('change', e => { S.he.motorista = e.target.value; render(); });
     $('#novaHE')?.addEventListener('click', () => formHE());
-    $('#exportarHE').addEventListener('click', () => exportar(S._heFiltradas.map(h => ({ Colaborador: nomeMot(h.motorista_id), Data: fmtData(h.data), Horas: Number(h.horas), Motivo: h.motivo || '' })), 'horas-extras'));
+    $('#exportarHE').addEventListener('click', () => exportar(S._heFiltradas.map(h => ({ Colaborador: nomeMot(h.motorista_id), Data: fmtData(h.data), Horas: Number(h.horas), Motivo: h.motivo || '', ID: h.id })), 'horas-extras'));
+    $('#importarHE')?.addEventListener('click', () => $('#arqHE').click());
+    $('#arqHE')?.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importarHoras(f); });
     $$('[data-he]').forEach(b => b.addEventListener('click', () => formHE(byId('horas', b.dataset.he))));
     $$('[data-heexc]').forEach(b => b.addEventListener('click', async () => {
       if (!confirm('Excluir este lançamento de horas extras?')) return;
@@ -783,6 +785,101 @@
       aplicar('horas_extras', 'DELETE', null, { id: b.dataset.heexc }); toast('Lançamento excluído.', 'ok'); render();
     }));
   };
+
+  // Importar planilha de horas extras: novas linhas entram, as que já existem são atualizadas (nada é apagado).
+  // Colunas reconhecidas: Colaborador/Nome/Motorista/Matrícula · Data · Horas · Motivo · ID (vem no "Exportar Excel")
+  async function importarHoras(arq) {
+    const chave = t => semAcento(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const dataISO = (v, txt) => {
+      if (v instanceof Date && !isNaN(v)) return new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      if (typeof v === 'number' && v > 20000 && v < 80000) { const d = XLSX.SSF.parse_date_code(v); return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`; }
+      const t = String(txt || v || '').trim(); let m;
+      if ((m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/))) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      if ((m = t.match(/^(\d{4})-(\d{2})-(\d{2})/))) return `${m[1]}-${m[2]}-${m[3]}`;
+      return null;
+    };
+    const horasDe = (v, txt) => {
+      const t = String(txt ?? '').trim(); let m;
+      if ((m = t.match(/^(\d+):(\d{2})(?::\d{2})?$/))) return +m[1] + +m[2] / 60; // 1:43 = 1h43min
+      if (typeof v === 'number') return v;
+      const n = Number(t.replace(/h$/i, '').replace(/\./g, t.includes(',') ? '' : '.').replace(',', '.'));
+      return isNaN(n) ? null : n;
+    };
+    // colaborador: nome completo, primeiro + último nome, só o primeiro nome (se único) ou matrícula
+    const pessoas = S.motoristas.map(m => ({ m, n: chave(m.nome), p: chave(m.nome).split(' ') }));
+    const acharPessoa = txt => {
+      const k = chave(txt); if (!k) return null;
+      const mat = S.motoristas.find(m => m.matricula && String(m.matricula) === k); if (mat) return mat;
+      let c = pessoas.filter(x => x.n === k); if (c.length === 1) return c[0].m;
+      const w = k.split(' ');
+      c = pessoas.filter(x => w.every(p => x.p.includes(p))); if (c.length === 1) return c[0].m;
+      c = pessoas.filter(x => x.p[0] === w[0] && (w.length === 1 || x.p.includes(w[w.length - 1]))); if (c.length === 1) return c[0].m;
+      return null;
+    };
+    try {
+      toast('Lendo a planilha…');
+      const wb = XLSX.read(await arq.arrayBuffer(), { type: 'array', cellDates: true });
+      const linhas = []; const naoAchei = new Map(); let invalidas = 0;
+      wb.SheetNames.forEach(aba => {
+        const ws = wb.Sheets[aba];
+        const RAW = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' }), TXT = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+        const hi = RAW.slice(0, 15).findIndex(r => { const h = r.map(chave); return h.some(x => /^(colaborador|nome|motorista|funcionario|matricula)/.test(x)) && h.some(x => /^data/.test(x)) && h.some(x => /^(horas?|he|qtd|quantidade|total)/.test(x)); });
+        if (hi < 0) return;
+        const H = RAW[hi].map(chave), col = re => H.findIndex(x => re.test(x));
+        const ic = col(/^(colaborador|nome|motorista|funcionario)/), im = col(/^matricula/), idt = col(/^data/), ih = col(/^(horas?|he|qtd|quantidade|total)/), imo = col(/^(motivo|descricao|observacao|obs|atividade|justificativa)/), iid = col(/^id$/);
+        for (let r = hi + 1; r < RAW.length; r++) {
+          const R = RAW[r], T = TXT[r] || [];
+          if (!R.some(x => String(x).trim())) continue;
+          const nome = ic >= 0 ? R[ic] : '', pessoa = acharPessoa(nome) || (im >= 0 ? acharPessoa(R[im]) : null);
+          const data = dataISO(R[idt], T[idt]), horas = horasDe(R[ih], T[ih]);
+          if (!data || horas == null || horas < 0 || horas > 24) { invalidas++; continue; }
+          if (!pessoa) { const k = String(nome || R[im] || '').trim() || '(sem nome)'; naoAchei.set(k, (naoAchei.get(k) || 0) + 1); continue; }
+          linhas.push({ id: iid >= 0 && String(R[iid]).length > 30 ? String(R[iid]).trim() : null, motorista_id: pessoa.id, data, horas: Math.round(horas * 100) / 100, motivo: imo >= 0 ? String(T[imo] || R[imo] || '').trim() || null : null });
+        }
+      });
+      if (!linhas.length && !naoAchei.size) return toast('Não achei as colunas Colaborador, Data e Horas na planilha.', 'erro');
+      // compara com o que já está salvo
+      const porId = new Map(S.horas.map(h => [h.id, h]));
+      const k3 = h => h.motorista_id + '|' + h.data + '|' + chave(h.motivo);
+      const porChave = new Map(); S.horas.forEach(h => { if (!porChave.has(k3(h))) porChave.set(k3(h), h); });
+      const novos = [], muda = []; let iguais = 0; const vistos = new Set();
+      linhas.forEach(l => {
+        const ex = (l.id && porId.get(l.id)) || porChave.get(k3(l));
+        if (ex) {
+          if (vistos.has(ex.id)) return; vistos.add(ex.id);
+          const dif = Number(ex.horas) !== l.horas || ex.data !== l.data || ex.motorista_id !== l.motorista_id || (l.motivo || '') !== (ex.motivo || '');
+          if (dif) muda.push({ id: ex.id, motorista_id: l.motorista_id, data: l.data, horas: l.horas, motivo: l.motivo }); else iguais++;
+        } else { const { id, ...v } = l; novos.push(v); }
+      });
+      const somaN = novos.reduce((a, x) => a + x.horas, 0);
+      modal('Importar horas extras', `<div class="imp-he">
+        <p>Planilha <b>${esc(arq.name)}</b> — ${num(linhas.length)} linha(s) lidas.</p>
+        <div class="cards"><div class="card c3"><small>Novas</small><b>${num(novos.length)}</b><em>${num(somaN, 1)}h a adicionar</em></div>
+          <div class="card c4"><small>Atualizadas</small><b>${num(muda.length)}</b><em>já existiam, com mudança</em></div>
+          <div class="card"><small>Iguais</small><b>${num(iguais)}</b><em>nada muda</em></div></div>
+        ${naoAchei.size ? `<p class="aviso-imp">⚠ <b>${num([...naoAchei.values()].reduce((a, b) => a + b, 0))}</b> linha(s) com colaborador que não está cadastrado (não serão importadas): ${[...naoAchei.keys()].slice(0, 8).map(esc).join(', ')}${naoAchei.size > 8 ? '…' : ''}</p>` : ''}
+        ${invalidas ? `<p class="aviso-imp">⚠ ${num(invalidas)} linha(s) sem data ou horas válidas foram ignoradas.</p>` : ''}
+        ${novos.length ? `<div class="tabela" style="max-height:240px"><table><thead><tr><th>Colaborador</th><th>Data</th><th>Horas</th><th>Motivo</th></tr></thead><tbody>${novos.slice(0, 50).map(v => `<tr><td>${esc(nomeMot(v.motorista_id))}</td><td>${fmtData(v.data)}</td><td>${num(v.horas, 2)}</td><td>${esc(v.motivo || '')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <p class="sub">Nada é apagado. Linhas com o mesmo colaborador, data e motivo (ou o mesmo ID do "Exportar Excel") são atualizadas.</p></div>`, {
+        salvar: async () => {
+          if (!novos.length && !muda.length) { toast('Nada novo para salvar.'); return; }
+          let feitos = 0;
+          for (let i = 0; i < novos.length; i += 200) {
+            const { data, error } = await sb.from('horas_extras').insert(novos.slice(i, i + 200)).select();
+            if (error) { erro(error, 'Importar horas'); return false; }
+            data.forEach(r => aplicar('horas_extras', 'INSERT', r)); feitos += data.length;
+          }
+          for (const u of muda) {
+            const { id, ...v } = u;
+            const { data, error } = await sb.from('horas_extras').update(v).eq('id', id).select();
+            if (error) { erro(error, 'Atualizar horas'); return false; }
+            data.forEach(r => aplicar('horas_extras', 'UPDATE', r)); feitos++;
+          }
+          toast(`Planilha importada: ${novos.length} nova(s), ${muda.length} atualizada(s).`, 'ok'); render();
+        }
+      });
+    } catch (e) { erro(e, 'Ler planilha'); }
+  }
 
   // ---------- Equipe ----------
   // tempo entre uma data e hoje, por extenso ("2 anos e 3 meses")
@@ -1783,7 +1880,7 @@
   }
   setInterval(atualizarCarros, 30000);
   // painel novo publicado: recarrega sozinho (se nenhuma janela de edição estiver aberta)
-  const VERSAO = '202612171540';
+  const VERSAO = '202612171610';
   setInterval(async () => {
     try { const v = (await (await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim(); if (v && v !== VERSAO && $('#modal').classList.contains('hidden')) location.reload(); } catch { }
   }, 5 * 60000);
