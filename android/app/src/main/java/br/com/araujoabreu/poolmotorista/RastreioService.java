@@ -270,10 +270,11 @@ public class RastreioService extends Service implements LocationListener {
         try {
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC"));
             JSONObject o = new JSONObject();
-            o.put("veiculo_id", veiculo); if (motorista != null && !motorista.isEmpty()) o.put("motorista_id", motorista);
+            // todas as posições com as MESMAS chaves (o servidor recusa o lote inteiro se uma tiver campo a menos)
+            o.put("veiculo_id", veiculo); o.put("motorista_id", motorista != null && !motorista.isEmpty() ? motorista : JSONObject.NULL);
             o.put("lat", Math.round(l.getLatitude() * 1e6) / 1e6); o.put("lng", Math.round(l.getLongitude() * 1e6) / 1e6);
-            if (l.hasAccuracy()) o.put("precisao", Math.round(l.getAccuracy()));
-            if (l.hasSpeed()) o.put("velocidade", Math.round(l.getSpeed() * 10) / 10.0);
+            o.put("precisao", l.hasAccuracy() ? (Object) Math.round(l.getAccuracy()) : JSONObject.NULL);
+            o.put("velocidade", l.hasSpeed() ? (Object) (Math.round(l.getSpeed() * 10) / 10.0) : JSONObject.NULL);
             o.put("em", f.format(new Date(ts))); o.put("fonte", "apk");
             synchronized (fila) { fila.add(o); while (fila.size() > 5000) fila.remove(0); }
             Estado.marcarPosicao(this, ts);
@@ -289,18 +290,29 @@ public class RastreioService extends Service implements LocationListener {
     private void enviarTudo() {
         enviar();
         Viagens.enviarFila(this);
-        if (Estado.celularDoCarro(this)) {
-            Viagens.atualizarCadastrosSeVelho(this);
-            if (rodando) Atualizador.verificarSeHora(this);
-        }
+        if (Estado.celularDoCarro(this)) Viagens.atualizarCadastrosSeVelho(this);
+        if (rodando) Atualizador.verificarSeHora(this); // procura versão nova do app a cada 6 h (todos os celulares)
     }
+
+    static final String[] COLUNAS = { "veiculo_id", "motorista_id", "lat", "lng", "precisao", "velocidade", "em", "fonte" };
 
     private void enviar() {
         List<JSONObject> lote;
         synchronized (fila) { if (fila.isEmpty()) return; lote = new ArrayList<>(fila.subList(0, Math.min(200, fila.size()))); }
         try {
-            JSONArray a = new JSONArray(); for (JSONObject o : lote) a.put(o);
-            Estado.supabase(this, "POST", "/rest/v1/posicoes", a.toString(), "return=minimal");
+            JSONArray a = new JSONArray();
+            for (JSONObject o : lote) { // posições antigas da fila (APK 1.4) podem estar sem algum campo
+                for (String k : COLUNAS) if (!o.has(k)) o.put(k, JSONObject.NULL);
+                a.put(o);
+            }
+            try {
+                Estado.supabase(this, "POST", "/rest/v1/posicoes?columns=veiculo_id,motorista_id,lat,lng,precisao,velocidade,em,fonte", a.toString(), "return=minimal");
+            } catch (IllegalStateException e) {
+                // recusa definitiva do servidor (dado inválido): descarta o lote para não travar a fila para sempre
+                String m = String.valueOf(e.getMessage());
+                if (!(m.startsWith("HTTP 400") || m.startsWith("HTTP 409") || m.startsWith("HTTP 422"))) throw e;
+                Estado.p(this).edit().putString("ultErroEnvio", m.length() > 200 ? m.substring(0, 200) : m).apply();
+            }
             int resta;
             synchronized (fila) { fila.subList(0, Math.min(lote.size(), fila.size())).clear(); resta = fila.size(); }
             Estado.marcarEnvio(this, System.currentTimeMillis(), resta);
